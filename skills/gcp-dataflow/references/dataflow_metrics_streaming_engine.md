@@ -6,7 +6,7 @@
 
 ### `job/backlogged_keys`
 
-*   **Display Name**: Backlogged Keys
+*   **Display Name**: Backlogged Keys1
 *   **Summary**: The number of backlogged keys for a bottleneck stage.
 *   **Kind/Type**: GAUGE, INT64, 1
 *   **Filter Labels**: `job_id`, `stage`

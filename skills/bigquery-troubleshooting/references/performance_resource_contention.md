@@ -3,7 +3,7 @@
 This reference guide provides root-cause mapping and remediation strategies for
 BigQuery job and workload slowness. Each section connects the observed symptom
 to potential root causes and points to the corresponding query in
-`bigquery-observability`.
+`@skill:bigquery-observability`.
 
 ## Table of Contents
 
@@ -53,7 +53,7 @@ to potential root causes and points to the corresponding query in
         `read_ratio_avg`, `compute_ratio_avg`, `write_ratio_avg`),
         `query_info.performance_insights.stage_performance_standalone_insights`,
         `query_info.resource_warning_details`.
--   **Diagnostic Procedure & Telemetry**: See the `bigquery-observability` skill
+-   **Diagnostic Procedure & Telemetry**: See the `@skill:bigquery-observability` skill
     (`references/job_performance_queries.md`, section "REST API Single-Job
     Point-Lookup & Stage Bottlenecks") for fast CLI triage (`bq show -j`), the
     section "Single Job Performance & Stage Bottleneck Flags" for single-job SQL
@@ -79,7 +79,7 @@ to potential root causes and points to the corresponding query in
     -   **Key Fields**: `start_time`, `end_time`, `total_slot_ms`,
         `total_bytes_processed`, `total_bytes_billed`, `error_result`,
         `query_info.query_hashes.normalized_literals`.
--   **Diagnostic Procedure & Telemetry**: See the `bigquery-observability` skill
+-   **Diagnostic Procedure & Telemetry**: See the `@skill:bigquery-observability` skill
     (`references/job_performance_queries.md`, section "Finding Comparable
     Jobs").
 
@@ -99,7 +99,7 @@ to potential root causes and points to the corresponding query in
         MINUTE)`), `slot_usage` (`ROUND(SUM(period_slot_ms) / 1000.0 / 60.0,
         1)`), `job_concurrency` (`ROUND(COUNT(*) / 60.0, 1)`),
         `project_queue_length` (`ROUND(COUNTIF(state = 'PENDING') / 60.0, 1)`).
--   **Diagnostic Procedure & Telemetry**: See the `bigquery-observability` skill
+-   **Diagnostic Procedure & Telemetry**: See the `@skill:bigquery-observability` skill
     (`references/resource_contention_queries.md`, section "Per-Minute Project
     Slot Usage, Concurrency & Queue Timeline").
 
@@ -119,7 +119,7 @@ to potential root causes and points to the corresponding query in
         `pct_time_autoscale_saturated`, `avg_baseline_slots`,
         `avg_autoscale_slots`, `avg_total_max_capacity`,
         `avg_borrowed_idle_slots`.
--   **Diagnostic Procedure & Telemetry**: See the `bigquery-observability` skill
+-   **Diagnostic Procedure & Telemetry**: See the `@skill:bigquery-observability` skill
     (`references/resource_contention_queries.md`, section "Reservation Maximum
     Utilization & Slot Saturation Timeline (1-Second Resolution)").
 
@@ -140,7 +140,7 @@ to potential root causes and points to the corresponding query in
 -   **Diagnostic Procedure & Telemetry**: Compare total compute consumed, data
     volume scanned, and job counts between the degraded Target timeframe and a
     healthy Baseline timeframe (e.g., same hours on the prior day or week) using
-    the query in the `bigquery-observability` skill
+    the query in the `@skill:bigquery-observability` skill
     (`references/resource_contention_queries.md`, section "Per-Minute Project
     Slot Usage, Concurrency & Queue Timeline").
 
@@ -159,7 +159,7 @@ to potential root causes and points to the corresponding query in
     -   **Key Fields**: Grouped by `query_info.query_hashes.normalized_literals`
         to compute `job_count`, `avg_duration_ms`, `p90_duration_ms`,
         `stddev_duration_ms`, `max_duration_ms`, `avg_slot_ms`, `max_slot_ms`.
--   **Diagnostic Procedure & Telemetry**: See the `bigquery-observability` skill
+-   **Diagnostic Procedure & Telemetry**: See the `@skill:bigquery-observability` skill
     (`references/job_performance_queries.md`, section "Query Performance
     Variance & Outlier Discovery").
 
@@ -178,7 +178,7 @@ to potential root causes and points to the corresponding query in
         `DELETE`), `start_time`, `state`, `user_email`, `query`.
 -   **Diagnostic Procedure & Telemetry**: Filter `JOBS_BY_PROJECT` on
     `referenced_tables` or `destination_table` (following best practices in the
-    `bigquery-observability` skill) to inspect concurrent write operations
+    `@skill:bigquery-observability` skill) to inspect concurrent write operations
     (`MERGE`, `UPDATE`, `INSERT`) competing for table locks.
 
 ## Remediation & Optimization Strategies
