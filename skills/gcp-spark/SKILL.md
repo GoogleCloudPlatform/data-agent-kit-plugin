@@ -4,8 +4,8 @@ description: |
   Authors, optimizes, and runs PySpark and Spark code on Google Cloud Managed Spark
   (Dataproc Serverless, clusters, and Spark Connect).
   Use when:
-  - Authoring or running Spark/PySpark notebooks in any kernel (Local Kernel with
-    spark-remote templates, Remote Spark / Remote Kernel, ManagedSparkSession, Spark Connect).
+  - Authoring or running Spark/PySpark notebooks in any kernel (Local Kernel,
+    Spark Connect, ManagedSparkSession, Remote Spark / Remote Kernel).
   - Querying, transforming, or writing data with PySpark or Spark SQL, including
     Apache / BigLake Iceberg, BigQuery, GCS, Spanner, Cloud SQL, AlloyDB,
     Amazon S3, or Azure Blob Storage / ADLS Gen2.
@@ -17,7 +17,7 @@ description: |
   - Troubleshooting failed Spark jobs or Dataproc batches (use @skill:gcp-spark-troubleshooting).
 license: Apache-2.0
 metadata:
-  version: v35
+  version: v39
   publisher: google
 ---
 
@@ -112,6 +112,13 @@ metadata:
     Do NOT proceed with code generation, do NOT add fallback logic to code, and
     do NOT automatically substitute any alternative table (even if its schema
     seems to match) without explicit user permission.
+
+    *VAGUE OBJECTIVE RULE*: If the request only says to "analyze" (or "explore",
+    "look at") a dataset without any question, metric, analysis type, or output
+    (e.g. "Analyze all transactions", "Now analyze the bronze table"), then
+    after the source is resolved, inspect its schema and metadata, summarize
+    them, propose 3–5 concrete analyses grounded in the columns, ask the user
+    which to perform, and STOP before creating or executing the notebook.
 3.  **Verify source accessibility**: For Google Cloud Storage (`gs://`) paths,
     verify access/existence using `gcloud storage ls gs://<path-to-dataset>`
     (skip `gcloud storage ls` for external cloud URIs such as `s3a://`,
@@ -134,6 +141,12 @@ metadata:
         script/job is requested, or a Spark SQL script (`.sql`) when a Spark SQL
         script or `spark-sql` job/batch is requested (refer to
         `references/gcloud_dataproc.md` for `spark-sql` syntax and submission).
+        When authoring **new** scripts or notebooks (as opposed to prompts that
+        explicitly ask to modify, upgrade, or debug an existing `gs://` script),
+        write them from scratch following this skill and its `references/`
+        guides—do **NOT** read or copy `.py` or `.sql` scripts from prior job or
+        batch staging buckets in Cloud Storage, which may contain outdated or
+        non-portable code (such as `_jsc.hadoopConfiguration()`).
     *   **Spark Session Initialization**:
 
         > [!IMPORTANT] Initializing a Spark session on Google Cloud can take 2-3
@@ -161,18 +174,9 @@ metadata:
         >     `SparkSession.builder.appName("<APP_NAME>").getOrCreate()` (never
         >     `.master("local")`).
 
-        Refer to `references/gcloud_dataproc.md` for detailed configuration.
-        Minimal initialization for **Local Python** notebooks / Spark Connect:
-
-        ```python
-        from google.cloud.managed_spark_connect import ManagedSparkSession
-
-        spark = (
-            ManagedSparkSession.builder.projectId("<PROJECT_ID>")
-            .location("<REGION>")
-            .getOrCreate()
-        )
-        ```
+        Initialize **Local Python** notebooks / Spark Connect with the two cells
+        from step 1. Refer to `references/gcloud_dataproc.md` for detailed
+        configuration.
     *   **Production Logging**: In standalone production PySpark batch jobs and
         scripts (`.py`), you MUST use the standard Python `logging` module
         instead of `print()` statements for job lifecycle, progress, and record
@@ -229,11 +233,17 @@ metadata:
     destination schema match, use `df.printSchema()` for dataframe schema and
     refer to `@skill:discover-assets` skill or
     `references/schema_direct_inspection.md` to verify destination schema.
-6.  **Compile code before executing**: For notebooks convert them to python
-    script using `jupyter nbconvert --to script your-notebook.ipynb` first. Then
-    compile the resulting python script using
-    `python3 -m py_compile your-script.py`. The same can be done for pyspark
-    source code (skip `py_compile` for pure `.sql` scripts).
+6.  **Compile code before executing**: For notebooks, export the code with the
+    `python` exporter to an explicit `.py` file, then compile that file:
+
+    ```bash
+    jupyter nbconvert --to python --stdout your-notebook.ipynb \
+      > /tmp/nb_check.py && python3 -m py_compile /tmp/nb_check.py
+    ```
+
+    Compile PySpark scripts directly with `python3 -m py_compile your-script.py`
+    (skip pure `.sql` scripts). Fix any `SyntaxError` it reports; if the check
+    itself cannot run, say so and continue to step 7 instead of stopping.
 7.  **Execute script or notebook**: When requested to run a job, script,
     session, or execute notebook cells against Managed Spark, refer to
     `references/gcloud_dataproc.md` on how to execute code on Dataproc
