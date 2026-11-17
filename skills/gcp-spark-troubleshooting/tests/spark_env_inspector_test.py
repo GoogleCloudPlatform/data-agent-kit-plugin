@@ -3162,6 +3162,16 @@ def _verdict_runner(
     stack_type="IPV4_ONLY",
     service_account="etl@p.iam.gserviceaccount.com",
     runtime_version="2.2",
+    subnets=None,
+    subnets_code=0,
+    routes=None,
+    routes_code=0,
+    routers=(),
+    router_status=None,
+    nats=(),
+    peering_routes=None,
+    addresses=(),
+    addresses_code=0,
 ):
   batch_payload = {
       "runtimeConfig": {"version": runtime_version},
@@ -3179,6 +3189,16 @@ def _verdict_runner(
       "ipCidrRange": "10.8.0.0/24",
       "stackType": stack_type,
   }
+  if subnets is None:
+    subnets = [
+        dict(
+            subnet_payload,
+            region="https://www.googleapis.com/compute/v1/projects/p/regions/"
+            "us-central1",
+        )
+    ]
+  if routes is None:
+    routes = [_route("default-route-internet", "0.0.0.0/0")]
 
   def _response(code, payload):
     return (
@@ -3187,10 +3207,28 @@ def _verdict_runner(
         "ERROR: (gcloud) 403" if code else "",
     )
 
+  def _peering_routes(args):
+    found = (peering_routes or {}).get(args[4], [])
+    if isinstance(found, int):
+      return _response(found, [])
+    return 0, json.dumps(found), ""
+
+  def _router_status(args):
+    found = (router_status or {}).get(args[3])
+    if found is None:
+      return _response(1, {})
+    return 0, json.dumps(found), ""
+
   return _FakeGcloud({
       "dataproc batches describe b-fw": (0, batch_payload, ""),
       "compute networks subnets describe sub-v": (0, subnet_payload, ""),
-      "compute routers list": (0, [], ""),
+      "compute networks subnets list": _response(subnets_code, list(subnets)),
+      "compute networks peerings list-routes": _peering_routes,
+      "compute routers list": (0, list(routers), ""),
+      "compute routers get-status": _router_status,
+      "compute routers nats list": (0, list(nats), ""),
+      "compute routes list": _response(routes_code, list(routes)),
+      "compute addresses list": _response(addresses_code, list(addresses)),
       "compute networks describe vpc-v": _response(
           network_code, {"name": "vpc-v"} if network is None else network
       ),
@@ -3200,6 +3238,20 @@ def _verdict_runner(
       ),
       "dns managed-zones list": (0, [], ""),
   })
+
+
+def _route(name, dest, *, network=_VERDICT_NETWORK_URI, **next_hop):
+  route = {"name": name, "network": network, "destRange": dest}
+  route.update(
+      next_hop
+      or {
+          "nextHopGateway": (
+              "projects/p/global/gateways/default-internet-gateway"
+          ),
+          "priority": 1000,
+      }
+  )
+  return route
 
 
 def _verdict(runner, target_port=443, **kwargs):
@@ -3979,8 +4031,13 @@ class SparkEnvInspectorFirewallVerdictTest(unittest.TestCase):
                 " matches only some destination addresses; pass --target_ip"
                 " to evaluate it"
             ),
+            (
+                "- note: Pass `--target_ip=<IP>` with the address from the"
+                " logs to also check which route carries the traffic."
+            ),
         ]),
     )
+    self.assertNotIn("## Route Verdict", stdout)
     code, stdout, _ = _run_cli(
         base + ["--target_port=443", "--target_ip=10.50.0.9"], runner
     )
@@ -3992,6 +4049,508 @@ class SparkEnvInspectorFirewallVerdictTest(unittest.TestCase):
         "- verdict: `DENIED`, decided by VPC firewall rules priority=`900`"
         " `deny` `deny-db`",
         stdout,
+    )
+    self.assertNotIn("Pass `--target_ip=<IP>`", stdout)
+    self.assertIn("## Route Verdict (`EGRESS` to `10.50.0.9`)", stdout)
+    self.assertIn("- route: `NO_ROUTE`; firewall: `DENIED`", stdout)
+
+
+_CORP_NETWORK_URI = "projects/p/global/networks/corp-vpc"
+_REGION_URI = "https://www.googleapis.com/compute/v1/projects/p/regions/"
+
+
+def _subnet(
+    name, cidr, network=_VERDICT_NETWORK_URI, region="us-central1", **extra
+):
+  subnet = {
+      "name": name,
+      "network": network,
+      "ipCidrRange": cidr,
+      "region": _REGION_URI + region,
+  }
+  subnet.update(extra)
+  return subnet
+
+
+def _network_with_peering(state="ACTIVE", **extra):
+  network = {
+      "name": "vpc-v",
+      "peerings": [{
+          "name": "to-corp",
+          "network": _CORP_NETWORK_URI,
+          "state": state,
+      }],
+  }
+  network.update(extra)
+  return network
+
+
+def _network_report(runner, target_ip, **kwargs):
+  return spark_env_inspector.inspect_network(
+      "p",
+      "us-central1",
+      "batch",
+      "b-fw",
+      runner,
+      kwargs.pop("target_port", 5432),
+      target_ip=target_ip,
+      **kwargs,
+  )
+
+
+class SparkEnvInspectorRouteVerdictTest(unittest.TestCase):
+
+  def test_private_address_in_unpeered_network_has_no_route(self):
+    runner = _verdict_runner(
+        subnets=[
+            _subnet("sub-v", "10.8.0.0/24"),
+            _subnet("corp-sub", "10.60.3.0/24", network=_CORP_NETWORK_URI),
+        ],
+        vpc_rules=[
+            _vpc_rule(
+                "deny-db",
+                900,
+                destinationRanges=["10.60.3.0/24"],
+                denied=[{"IPProtocol": "tcp", "ports": ["5432"]}],
+                targetTags=["spark"],
+            )
+        ],
+    )
+    report = _network_report(runner, "10.60.3.7")
+    route = report["route_verdict"]
+    self.assertEqual(route["verdict"], "NO_ROUTE")
+    self.assertEqual(route["route"]["source"], "internet_gateway")
+    self.assertEqual(route["route"]["dest_range"], "0.0.0.0/0")
+    self.assertEqual(
+        route["destination_owner"],
+        [{
+            "project": "p",
+            "network": "corp-vpc",
+            "subnet": "corp-sub",
+            "region": "us-central1",
+            "range": "10.60.3.0/24",
+            "range_name": "primary",
+            "is_workload_network": False,
+            "peered_with_workload_network": False,
+        }],
+    )
+    notes = " ".join(route["notes"])
+    self.assertIn("does not carry traffic to private", notes)
+    self.assertIn("which has no ACTIVE peering with `vpc-v`", notes)
+    self.assertIn("ingress firewall rules are not evaluated", notes)
+    self.assertEqual(
+        route["checked"],
+        {
+            "subnet_ranges": 1,
+            "static_routes": 1,
+            "active_peerings": 0,
+            "peering_routes": 0,
+            "dynamic_routes": 0,
+        },
+    )
+    self.assertEqual(route["unevaluated"], [])
+    self.assertEqual(report["warnings"], [])
+    self.assertEqual(
+        report["connection_summary"],
+        {
+            "route_verdict": "NO_ROUTE",
+            "firewall_verdict": "DENIED",
+            "blocking": ["route", "firewall"],
+            "indeterminate": [],
+        },
+    )
+    # No route at all, for example after the default route was deleted.
+    bare = _network_report(_verdict_runner(routes=[]), "10.60.3.7")
+    self.assertEqual(bare["route_verdict"]["verdict"], "NO_ROUTE")
+    self.assertIsNone(bare["route_verdict"]["route"])
+    bare_notes = " ".join(bare["route_verdict"]["notes"])
+    self.assertIn("not even a default", bare_notes)
+
+  def test_peering_routes(self):
+    runner = _verdict_runner(
+        network=_network_with_peering(),
+        subnets=[
+            _subnet("sub-v", "10.8.0.0/24"),
+            _subnet("corp-sub", "10.60.3.0/24", network=_CORP_NETWORK_URI),
+        ],
+        peering_routes={
+            "to-corp": [
+                {"destRange": "10.60.3.0/24", "imported": False},
+                {
+                    "destRange": "10.60.0.0/16",
+                    "imported": True,
+                    "priority": 0,
+                    "type": "SUBNET_PEERING_ROUTE",
+                },
+            ]
+        },
+    )
+    report = _network_report(runner, "10.60.3.7")
+    route = report["route_verdict"]
+    self.assertEqual(route["verdict"], "ROUTED")
+    self.assertEqual(
+        route["route"],
+        {
+            "source": "peering",
+            "name": "to-corp",
+            "dest_range": "10.60.0.0/16",
+            "priority": 0,
+            "next_hop": "peering `to-corp` to `p/corp-vpc`",
+        },
+    )
+    (owner,) = route["destination_owner"]
+    self.assertTrue(owner["peered_with_workload_network"])
+    self.assertEqual(route["checked"]["peering_routes"], 1)
+    self.assertEqual(report["connection_summary"]["blocking"], [])
+    unreadable = _network_report(
+        _verdict_runner(
+            network=_network_with_peering(),
+            peering_routes={"to-corp": 1},
+        ),
+        "10.60.3.7",
+    )["route_verdict"]
+    self.assertEqual(unreadable["verdict"], "INDETERMINATE")
+    self.assertIn("`to-corp` to `p/corp-vpc`", unreadable["unevaluated"][0])
+    inactive = _network_report(
+        _verdict_runner(
+            network=_network_with_peering(state="INACTIVE"),
+            peering_routes={"to-corp": [{"destRange": "10.60.0.0/16"}]},
+        ),
+        "10.60.3.7",
+    )["route_verdict"]
+    self.assertEqual(inactive["verdict"], "NO_ROUTE")
+    self.assertIn("is INACTIVE", " ".join(inactive["notes"]))
+
+  def test_subnet_static_dynamic_and_psc_routes(self):
+    subnets = [
+        _subnet(
+            "sub-v",
+            "10.8.0.0/24",
+            secondaryIpRanges=[
+                {"rangeName": "pods", "ipCidrRange": "10.9.0.0/16"}
+            ],
+            ipv6CidrRange="2600:1900:4000::/64",
+            internalIpv6Prefix="fd20:1::/64",
+            externalIpv6Prefix="2600:1900:4001::/64",
+        ),
+        _subnet("sub-eu", "10.10.0.0/24", region="europe-west1"),
+    ]
+    vpn = _route(
+        "to-onprem",
+        "172.16.0.0/12",
+        nextHopVpnTunnel="projects/p/regions/us-central1/vpnTunnels/t1",
+        priority=100,
+        tags=["onprem-access"],
+    )
+    router = {
+        "name": "bgp-router",
+        "network": _VERDICT_NETWORK_URI,
+        "region": _REGION_URI + "us-central1",
+        "bgpPeers": [{"name": "peer-1"}],
+    }
+    status = {
+        "result": {
+            "bestRoutes": [{
+                "destRange": "172.16.8.0/24",
+                "nextHopIp": "169.254.0.2",
+                "priority": 200,
+            }]
+        }
+    }
+    psc = {
+        "name": "apis-endpoint",
+        "address": "10.255.0.5",
+        "purpose": "PRIVATE_SERVICE_CONNECT",
+        "network": _VERDICT_NETWORK_URI,
+    }
+    psc_behind_tagged = {
+        "name": "tagged-range-psc",
+        "address": "172.20.0.5",
+        "purpose": "PRIVATE_SERVICE_CONNECT",
+        "network": _VERDICT_NETWORK_URI,
+    }
+    runner = _verdict_runner(
+        subnets=subnets,
+        routes=[_route("default-route-internet", "0.0.0.0/0"), vpn],
+        routers=[router],
+        router_status={"bgp-router": status},
+        addresses=[psc, psc_behind_tagged],
+    )
+    secondary = _network_report(
+        _verdict_runner(subnets=subnets, addresses_code=1), "10.9.4.4"
+    )["route_verdict"]
+    self.assertEqual(
+        (secondary["verdict"], secondary["route"]["source"]),
+        ("ROUTED", "subnet"),
+    )
+    self.assertEqual(secondary["unevaluated"], [])
+    self.assertEqual(
+        secondary["notes"],
+        ["The destination network's ingress firewall rules are not evaluated."],
+    )
+    for ipv6_addr in ("2600:1900:4000::1", "fd20:1::1", "2600:1900:4001::1"):
+      ipv6_route = _network_report(runner, ipv6_addr)["route_verdict"]
+      self.assertEqual(
+          (ipv6_route["verdict"], ipv6_route["route"]["source"]),
+          ("ROUTED", "subnet"),
+      )
+      self.assertEqual(ipv6_route["destination_owner"][0]["range_name"], "ipv6")
+      self.assertNotIn("to-onprem", " ".join(ipv6_route["notes"]))
+    other_region = _network_report(runner, "10.10.0.7")["route_verdict"]
+    self.assertEqual(
+        other_region["route"]["next_hop"], "subnet `sub-eu` (europe-west1)"
+    )
+    dynamic = _network_report(runner, "172.16.8.9")["route_verdict"]
+    self.assertEqual(dynamic["route"]["source"], "dynamic")
+    self.assertEqual(
+        dynamic["route"]["next_hop"],
+        "Cloud Router `bgp-router` (next hop `169.254.0.2`)",
+    )
+    # The VPN route applies only to a tag the workload VMs do not carry.
+    tagged = _network_report(runner, "172.20.0.1")["route_verdict"]
+    self.assertEqual(tagged["verdict"], "NO_ROUTE")
+    self.assertIn("applies only to network tags", " ".join(tagged["notes"]))
+    psc_route = _network_report(runner, "10.255.0.5")["route_verdict"]
+    self.assertEqual(
+        psc_route["route"],
+        {
+            "source": "psc_endpoint",
+            "name": "apis-endpoint",
+            "dest_range": "10.255.0.5/32",
+            "priority": 0,
+            "next_hop": "Private Service Connect endpoint `apis-endpoint`",
+        },
+    )
+    self.assertEqual(
+        _network_report(runner, "172.20.0.5")["route_verdict"]["route"][
+            "source"
+        ],
+        "psc_endpoint",
+    )
+    self.assertEqual(
+        spark_env_inspector._route_next_hop(
+            {"nextHopGateway": "projects/p/global/gateways/custom-gw"}
+        ),
+        ("static", "gateway `custom-gw`"),
+    )
+    self.assertEqual(
+        spark_env_inspector._route_next_hop({"nextHopPeering": "peer-1"}),
+        ("peering", "peering `peer-1`"),
+    )
+    self.assertEqual(
+        spark_env_inspector._route_next_hop(
+            {"nextHopNetwork": _VERDICT_NETWORK_URI}
+        ),
+        ("subnet", "subnet route"),
+    )
+    self.assertEqual(
+        spark_env_inspector._route_next_hop({}),
+        ("static", "unknown next hop"),
+    )
+    tagged_vpn = dict(vpn, tags=["spark"])
+    via_vpn = _network_report(
+        _verdict_runner(subnets=subnets, routes=[tagged_vpn]), "172.20.0.1"
+    )["route_verdict"]
+    self.assertEqual(via_vpn["route"]["next_hop"], "VPN tunnel `t1`")
+    # The longest prefix wins over a lower priority number.
+    self.assertEqual(
+        _network_report(
+            _verdict_runner(
+                subnets=subnets,
+                routes=[tagged_vpn],
+                routers=[router],
+                router_status={"bgp-router": status},
+            ),
+            "172.16.8.9",
+        )["route_verdict"]["route"]["source"],
+        "dynamic",
+    )
+    # Dynamic routes of a router whose status cannot be read are unknown.
+    unknown = _network_report(
+        _verdict_runner(subnets=subnets, routers=[router]), "172.16.8.9"
+    )["route_verdict"]
+    self.assertEqual(unknown["verdict"], "INDETERMINATE")
+    self.assertIn("`bgp-router`", unknown["unevaluated"][0])
+
+  def test_global_dynamic_routing_lists_routers_of_every_region(self):
+    router = {
+        "name": "eu-router",
+        "network": _VERDICT_NETWORK_URI,
+        "region": _REGION_URI + "europe-west1",
+        "bgpPeers": [{"name": "peer-1"}],
+    }
+    runner = _verdict_runner(
+        network={"name": "vpc-v", "routingConfig": {"routingMode": "GLOBAL"}},
+        routers=[router],
+        router_status={
+            "eu-router": {
+                "result": {
+                    "bestRoutes": [
+                        {"destRange": "192.168.0.0/16", "nextHopIp": "1.2.3.4"}
+                    ]
+                }
+            }
+        },
+    )
+    route = _network_report(runner, "192.168.1.1")["route_verdict"]
+    self.assertEqual(route["route"]["name"], "eu-router")
+    (status_call,) = [
+        call
+        for call in runner.calls
+        if call[:3] == ["compute", "routers", "get-status"]
+    ]
+    self.assertIn("--region=europe-west1", status_call)
+    self.assertIn(
+        ["compute", "routers", "list", "--project=p", "--format=json"],
+        runner.calls,
+    )
+
+  def test_public_address_and_internet_egress(self):
+    no_nat = _network_report(
+        _verdict_runner(addresses_code=1), "52.1.2.3", target_port=443
+    )
+    route = no_nat["route_verdict"]
+    self.assertEqual(route["verdict"], "ROUTED")
+    self.assertEqual(route["unevaluated"], [])
+    self.assertEqual(route["route"]["next_hop"], "default internet gateway")
+    self.assertEqual(route["internet_egress"], "NONE")
+    self.assertIn("Private Google Access covers only", " ".join(route["notes"]))
+    self.assertNotIn("ingress firewall", " ".join(route["notes"]))
+    self.assertEqual(
+        no_nat["connection_summary"]["blocking"],
+        ["internet egress (no Cloud NAT)"],
+    )
+    self.assertIn(
+        "- internet_egress: `NONE`",
+        spark_env_inspector.format_markdown(no_nat),
+    )
+    nat_runner = _verdict_runner(
+        routers=[{"name": "r1", "network": _VERDICT_NETWORK_URI}],
+        nats=[{
+            "name": "nat-1",
+            "sourceSubnetworkIpRangesToNat": "ALL_SUBNETWORKS",
+        }],
+    )
+    with_nat = _network_report(nat_runner, "52.1.2.3", target_port=443)
+    self.assertEqual(with_nat["route_verdict"]["internet_egress"], "CLOUD_NAT")
+    self.assertEqual(with_nat["connection_summary"]["blocking"], [])
+
+  def test_unreadable_sources_skipped_directions_and_markdown(self):
+    unreadable = _network_report(
+        _verdict_runner(subnets_code=1, routes_code=1, addresses_code=1),
+        "10.60.3.7",
+    )
+    route = unreadable["route_verdict"]
+    self.assertEqual(route["verdict"], "INDETERMINATE")
+    self.assertEqual(len(route["unevaluated"]), 3)
+    self.assertEqual(
+        unreadable["connection_summary"]["indeterminate"], ["route"]
+    )
+    unreadable_md = spark_env_inspector.format_markdown(unreadable)
+    self.assertIn("- route: none", unreadable_md)
+    self.assertIn(
+        "- not evaluated: the subnets of the host project could not be listed",
+        unreadable_md,
+    )
+    self.assertIn(
+        "- undecided: route (see the verdicts above).",
+        unreadable_md,
+    )
+    self.assertIsNone(
+        _network_report(
+            _verdict_runner(), "10.60.3.7", target_direction="ingress"
+        )["route_verdict"]
+    )
+    self.assertIsNone(_network_report(_verdict_runner(), None)["route_verdict"])
+
+    report = _network_report(
+        _verdict_runner(
+            subnets=[
+                _subnet("sub-v", "10.8.0.0/24"),
+                _subnet("corp-sub", "10.60.3.0/24", network=_CORP_NETWORK_URI),
+            ]
+        ),
+        "10.60.3.7",
+    )
+    markdown = spark_env_inspector.format_markdown(report)
+    route_md = markdown.split("## Route Verdict", 1)[1].split("\n\n", 1)[0]
+    self.assertEqual(
+        "## Route Verdict" + route_md,
+        "\n".join([
+            "## Route Verdict (`EGRESS` to `10.60.3.7`)",
+            "- verdict: `NO_ROUTE`",
+            (
+                "- route: `default-route-internet` dest=`0.0.0.0/0`"
+                " priority=`1000` via default internet gateway"
+            ),
+            (
+                "- destination_owner: subnet `corp-sub` (`10.60.3.0/24`,"
+                " us-central1) of network `p/corp-vpc` (peered with the"
+                " workload network: `False`)"
+            ),
+            (
+                "- checked: 1 subnet ranges, 1 static or system routes, 0"
+                " ACTIVE peerings (0 imported routes), 0 dynamic routes"
+            ),
+            (
+                "- note: Only the default internet route covers this address,"
+                " and the default internet gateway does not carry traffic to"
+                " private or other non-public addresses."
+            ),
+            (
+                "- note: `10.60.3.7` is in subnet `corp-sub` (`10.60.3.0/24`)"
+                " of network `p/corp-vpc`, which has no ACTIVE peering with"
+                " `vpc-v`. Traffic to it needs VPC Network Peering, Cloud VPN,"
+                " or Cloud Interconnect between the networks."
+            ),
+            (
+                "- note: The destination network's ingress firewall rules are"
+                " not evaluated."
+            ),
+        ]),
+    )
+    summary_md = markdown.split("## Connection Summary", 1)[1].split(
+        "\n\n", 1
+    )[0]
+    self.assertEqual(
+        "## Connection Summary" + summary_md,
+        "\n".join([
+            "## Connection Summary",
+            "- route: `NO_ROUTE`; firewall: `ALLOWED`",
+            (
+                "- blocked by: route. The connection needs a route, an"
+                " allowing firewall verdict, and, for public addresses from"
+                " internal-IP-only VMs, Cloud NAT; a fix must address every"
+                " blocking part."
+            ),
+        ]),
+    )
+    open_path = spark_env_inspector._format_connection_summary({
+        "route_verdict": "ROUTED",
+        "firewall_verdict": "ALLOWED",
+        "blocking": [],
+        "indeterminate": [],
+    })
+    self.assertIn("no blocking route or firewall rule", open_path[-1])
+
+  def test_unreadable_cluster_gives_indeterminate_route(self):
+    runner = _FakeGcloud({
+        "dataproc jobs describe j-1": (
+            0,
+            {
+                "placement": {"clusterName": "gone"},
+                "status": {"state": "ERROR"},
+            },
+            "",
+        ),
+        "dataproc clusters describe gone": (1, "", "ERROR: NOT_FOUND"),
+    })
+    report = spark_env_inspector.inspect_network(
+        "p", "us-central1", "job", "j-1", runner, 5432, target_ip="10.1.1.1"
+    )
+    self.assertEqual(report["route_verdict"]["verdict"], "INDETERMINATE")
+    self.assertEqual(
+        report["connection_summary"]["indeterminate"], ["route", "firewall"]
     )
 
 
