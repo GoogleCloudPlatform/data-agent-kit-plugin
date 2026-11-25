@@ -21,14 +21,13 @@ analysis references, listed in the SKILL.md scope gate.
     release ignores or removed, and link to the same sections of earlier
     releases:
     `https://docs.oracle.com/en/java/javase/<java_version>/docs/specs/man/java.html`
--   GCP Managed Spark release notes:
+-   GCP Managed Spark release notes (cluster image and Serverless runtime
+    changes across sub-minor releases):
     https://docs.cloud.google.com/managed-spark/docs/release-notes
--   GCP Managed Spark sub-minor library upgrades (Python and Java/JAR library
-    version changes and breaking-change remarks across sub-minor releases):
-    -   Clusters:
-        https://docs.cloud.google.com/managed-spark/docs/release-notes/image-library-upgrades
-    -   Serverless:
-        https://docs.cloud.google.com/managed-spark/docs/release-notes/serverless-library-upgrades
+-   GCP Managed Spark Serverless sub-minor library upgrades (Python and
+    Java/JAR library version changes and breaking-change remarks across
+    Serverless sub-minor releases):
+    https://docs.cloud.google.com/managed-spark/docs/release-notes/serverless-library-upgrades
 
 ## Version to Spark Mapping
 
@@ -109,18 +108,17 @@ For the source, use the column of the source version; if you know only its track
 
 When resolving preinstalled Python or Java/JAR library versions that are not
 pinned on the component page (including `4.0` images/runtimes or sub-minor
-upgrades within the same track), also consult the sub-minor library upgrades
-pages and check their `Remarks` column for potential breaking changes:
+upgrades within the same track), also consult the release notes for library
+changes and breaking-change remarks:
 
 -   **Cluster**:
-    https://docs.cloud.google.com/managed-spark/docs/release-notes/image-library-upgrades
-    (Java/JAR upgrades apply across all OS variants; Python tables cover the
-    standard image environment with dedicated subsections for `ml-ubuntu`
-    images).
+    https://docs.cloud.google.com/managed-spark/docs/release-notes
+    (cluster image release notes for sub-minor Python and Java/JAR library
+    changes).
 -   **Serverless**:
     https://docs.cloud.google.com/managed-spark/docs/release-notes/serverless-library-upgrades
-    (major and minor Python and JAR library upgrades across Serverless sub-minor
-    runtime releases).
+    (major and minor Python and JAR library upgrades and `Remarks` across
+    Serverless sub-minor runtime releases).
 
 ## Java Runtime
 
