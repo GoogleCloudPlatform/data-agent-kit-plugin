@@ -4,8 +4,8 @@ Use `scripts/spark_env_inspector.py` to collect read-only Google Cloud identity,
 VPC network, and runtime classpath metadata for Dataproc Serverless batches,
 interactive sessions, and standard GCE cluster jobs. The script only runs
 read-only `gcloud` commands (`describe`, `list`, `list-routes`, `get-status`,
-and `get-iam-policy`): it never changes resources and never reads secret
-payloads.
+`get-iam-policy`, and `logging read` for deleted-cluster audit logs): it never
+changes resources and never reads secret payloads.
 
 Treat the script as an opaque tool: you MUST run
 `python3 scripts/spark_env_inspector.py --help` to check supported flags rather
@@ -25,11 +25,16 @@ python3 scripts/spark_env_inspector.py \
   --action=identity
 ```
 
--   **Target flags** (choose one):
+-   **Target flags** (choose one; multi-word flags accept underscores or
+    hyphens):
     -   `--batch_id=<BATCH_ID>`: Dataproc Serverless batch.
     -   `--session_id=<SESSION_ID>`: Dataproc Serverless interactive session.
     -   `--job_id=<JOB_ID>`: Standard Dataproc GCE cluster job. When the cluster
-        still exists, the script also inspects `placement.clusterName`.
+        still exists, the script also inspects `placement.clusterName`. If
+        `clusters describe` returns `NOT_FOUND` (deleted or ephemeral cluster),
+        the script automatically attempts to recover creation-time cluster
+        configuration from the `ClusterController.CreateCluster` Cloud Audit Log
+        and records a caveat in `warnings`.
 -   **Common options**:
     -   `--project=<PROJECT_ID>`: GCP project ID (defaults to active `gcloud`
         project).
@@ -102,11 +107,9 @@ with `--target_ip`, a route verdict.
     `private_ip_google_access`.
     -   `usable_hosts_estimate` is the total capacity of the primary range, not
         the number of free addresses.
-    -   Dataproc enables Private Google Access automatically on the subnet of
-        Serverless workloads and internal-IP-only clusters (the default on image
-        `2.2+`). If it reads `False` on an internal-IP workload, Google APIs and
-        Cloud Storage are reachable only through another path such as Cloud
-        NAT.
+    -   What `private_ip_google_access: False` means for a new workload, a
+        running cluster, or a Shared VPC subnet is in the Google APIs entry of
+        Egress Paths by Destination in `references/ingestion_triage_matrix.md`.
 -   `cloud_nats`: Lists Cloud Router NAT gateways on the VPC in the workload
     region and sets `covers_workload_subnet` when a public NAT translates the
     workload's primary subnet range. Cloud NAT is only needed for public
@@ -232,8 +235,12 @@ catalog settings.
     could be resolved.
 -   If secondary calls (such as `get-iam-policy`, VPC queries, or describing a
     deleted cluster) return `403` or `404`, the script still exits `0` and
-    records the skipped check in `warnings`. Always report `warnings` explicitly
-    instead of assuming an unqueried IAM role, NAT, or firewall rule is absent.
+    records the skipped check in `warnings`. For deleted clusters, when
+    creation-time configuration is recovered from Cloud Audit Logs
+    (`cluster_source: create_cluster_audit_log`), a warning notes that
+    post-creation `UpdateCluster` changes and server-side defaults may not be
+    reflected. Always report `warnings` explicitly instead of assuming an
+    unqueried IAM role, NAT, or firewall rule is absent.
 -   Long VPC firewall rule and policy rule lists are capped; a warning reports
     the truncation.
 
@@ -256,9 +263,17 @@ Confirm resource-level access with these read-only commands:
     --principal-email=<EMAIL> --permission=<PERMISSION>`.
 -   **Effective firewalls of a cluster VM**: `gcloud compute instances
     network-interfaces get-effective-firewalls <VM_NAME> --zone=<ZONE>`.
--   **Routes**: `gcloud compute routes list --project=<HOST_PROJECT>` and, per
-    peering, `gcloud compute networks peerings list-routes <PEERING>
-    --network=<NETWORK> --region=<REGION> --direction=INCOMING`.
+-   **Routes**: `gcloud compute routes list --project=<HOST_PROJECT>
+    --filter="network~/networks/<NETWORK>$"` and, per peering, `gcloud compute
+    networks peerings list-routes <PEERING> --network=<NETWORK>
+    --region=<REGION> --direction=INCOMING`.
+-   **Deleted cluster history (Cloud Audit Logs)**: When `clusters describe`
+    returns `NOT_FOUND`, `spark_env_inspector.py` automatically queries
+    `ClusterController.CreateCluster` audit logs. To inspect manually or check
+    post-creation `UpdateCluster` changes, run: `gcloud logging read
+    'protoPayload.serviceName="dataproc.googleapis.com" AND
+    protoPayload.resourceName="projects/<PROJECT>/regions/<REGION>/clusters/<CLUSTER>"'
+    --project=<PROJECT> --freshness=30d --limit=20 --order=desc --format=json`.
 -   **VPC Service Controls**: Errors with `Request is prohibited by
     organization's policy` include a `vpcServiceControlsUniqueIdentifier`;
     look it up in the Cloud Audit Logs of the protected project.

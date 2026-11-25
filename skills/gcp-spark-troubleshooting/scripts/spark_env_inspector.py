@@ -44,6 +44,7 @@ Written against the Python standard library only.
 """
 
 import argparse
+import datetime
 import ipaddress
 import itertools
 import json
@@ -338,6 +339,226 @@ def redact_args(raw_args: List[str]) -> List[str]:
   return sanitized
 
 
+_RFC3339_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$"
+)
+_NOT_FOUND_RE = re.compile(
+    r"(?:\bnot_found\b|\bwas not found\b|\bnot found\b|\bhttp\s*404\b"
+    r"|\b404\s+not\s+found\b)",
+    re.IGNORECASE,
+)
+
+
+def _is_not_found_error(msg: str) -> bool:
+  detail = msg.split(":", 1)[1] if ":" in msg else msg
+  return bool(_NOT_FOUND_RE.search(detail))
+
+
+def _parse_rfc3339(ts: str) -> Optional[datetime.datetime]:
+  """Parses an RFC3339 timestamp (including nanosecond precision) to UTC."""
+  match = _RFC3339_RE.match(ts.strip())
+  if not match:
+    return None
+  base, frac, tz = match.groups()
+  base = base.replace(" ", "T")
+  frac_part = f".{frac[:6].ljust(6, '0')}" if frac else ""
+  tz_part = "+00:00" if tz == "Z" else tz
+  try:
+    dt = datetime.datetime.fromisoformat(f"{base}{frac_part}{tz_part}")
+  except ValueError:
+    return None
+  return dt.astimezone(datetime.timezone.utc)
+
+
+def _job_latest_timestamp(job_dict: Dict[str, Any]) -> str:
+  """Returns the latest valid stateStartTime from a Dataproc job resource."""
+  candidates: List[Tuple[datetime.datetime, str]] = []
+  for item in _list_field(job_dict, "statusHistory"):
+    ts = _str_field(item, "stateStartTime")
+    dt = _parse_rfc3339(ts) if ts else None
+    if dt is not None:
+      candidates.append((dt, ts))
+  status_ts = _str_field(_dict_field(job_dict, "status"), "stateStartTime")
+  status_dt = _parse_rfc3339(status_ts) if status_ts else None
+  if status_dt is not None:
+    candidates.append((status_dt, status_ts))
+  if not candidates:
+    return ""
+  candidates.sort(key=lambda pair: pair[0])
+  return candidates[-1][1]
+
+
+def _image_version_is_2_2_or_newer(image_version: str) -> bool:
+  match = re.match(r"^(\d+)\.(\d+)", image_version.strip())
+  if not match:
+    return False
+  return (int(match.group(1)), int(match.group(2))) >= (2, 2)
+
+
+def _audit_entry_cluster_uuid(entry: Dict[str, Any]) -> str:
+  """Extracts clusterUuid from a CreateCluster Cloud Audit Log entry."""
+  res_labels = _dict_field(_dict_field(entry, "resource"), "labels")
+  payload = _dict_field(entry, "protoPayload")
+  response = _dict_field(payload, "response")
+  request_cluster = _dict_field(_dict_field(payload, "request"), "cluster")
+  for candidate in (
+      _str_field(res_labels, "cluster_uuid"),
+      _str_field(_dict_field(response, "metadata"), "clusterUuid"),
+      _str_field(response, "clusterUuid"),
+      _str_field(_dict_field(payload, "metadata"), "clusterUuid"),
+      _str_field(request_cluster, "clusterUuid"),
+  ):
+    if candidate:
+      return candidate
+  return ""
+
+
+def _recover_deleted_cluster_from_audit_log(
+    project: str,
+    region: str,
+    cluster_name: str,
+    job_dict: Dict[str, Any],
+    runner: CommandRunner,
+    warnings: List[str],
+) -> Optional[Dict[str, Any]]:
+  """Recovers creation-time cluster config from CreateCluster Cloud Audit Logs.
+
+  When a Dataproc cluster has been deleted, `clusters describe` returns
+  NOT_FOUND. Cloud Admin Activity Audit Logs retain `CreateClusterRequest`
+  payloads for 400 days and preserve serviceAccount, OAuth scopes, network,
+  encryption, imageVersion, optionalComponents, and properties set at creation.
+
+  Args:
+    project: Workload project ID.
+    region: Workload region.
+    cluster_name: Deleted cluster name from `placement.clusterName`.
+    job_dict: Dataproc job resource returned by `jobs describe`.
+    runner: gcloud command runner.
+    warnings: Receives audit-log query errors if `logging read` fails or returns
+      invalid JSON; untouched when the query succeeds with no entries.
+
+  Returns:
+    A synthesized cluster dict tagged with
+    `_cluster_source="create_cluster_audit_log"`, or None if no matching
+    CreateCluster audit log entry could be read.
+  """
+  resource_name = f"projects/{project}/regions/{region}/clusters/{cluster_name}"
+  filter_parts = [
+      'protoPayload.serviceName="dataproc.googleapis.com"',
+      (
+          '(protoPayload.methodName="google.cloud.dataproc.v1.ClusterController.CreateCluster"'
+          ' OR protoPayload.methodName="google.cloud.dataproc.v1beta2.ClusterController.CreateCluster")'
+      ),
+      (
+          f"(protoPayload.resourceName={json.dumps(resource_name)}"
+          ' OR (resource.type="cloud_dataproc_cluster"'
+          f" AND resource.labels.cluster_name={json.dumps(cluster_name)}"
+          f" AND resource.labels.region={json.dumps(region)}))"
+      ),
+  ]
+  job_ts = _job_latest_timestamp(job_dict)
+  if job_ts:
+    filter_parts.append(f"timestamp<={json.dumps(job_ts)}")
+
+  cmd = [
+      "logging",
+      "read",
+      " AND ".join(filter_parts),
+      f"--project={project}",
+      "--order=desc",
+      "--limit=10",
+  ]
+  if not job_ts:
+    cmd.append("--freshness=400d")
+
+  log_warnings: List[str] = []
+  entries = _run_gcloud_json(
+      runner,
+      cmd,
+      log_warnings,
+      f"logging read CreateCluster '{cluster_name}'",
+      fatal=False,
+  )
+  if entries is None:
+    warnings.extend(log_warnings)
+    return None
+  if not isinstance(entries, list) or not entries:
+    return None
+
+  op_uuid_map: Dict[str, str] = {}
+  failed_ops: Set[str] = set()
+  for entry in entries:
+    if not isinstance(entry, dict):
+      continue
+    op_id = _str_field(_dict_field(entry, "operation"), "id")
+    uuid = _audit_entry_cluster_uuid(entry)
+    if op_id and uuid and op_id not in op_uuid_map:
+      op_uuid_map[op_id] = uuid
+    status_code = _dict_field(_dict_field(entry, "protoPayload"), "status").get(
+        "code"
+    )
+    if op_id and status_code not in (None, 0, "0", ""):
+      failed_ops.add(op_id)
+
+  candidates: List[Tuple[str, Dict[str, Any]]] = []
+  for entry in entries:
+    if not isinstance(entry, dict):
+      continue
+    payload = _dict_field(entry, "protoPayload")
+    status_code = _dict_field(payload, "status").get("code")
+    if status_code not in (None, 0, "0", ""):
+      continue
+    op_id = _str_field(_dict_field(entry, "operation"), "id")
+    if op_id and op_id in failed_ops:
+      continue
+    req_cluster = _dict_field(payload, "request").get("cluster")
+    if not isinstance(req_cluster, dict):
+      continue
+    cand_uuid = _audit_entry_cluster_uuid(entry) or op_uuid_map.get(op_id, "")
+    candidates.append((cand_uuid, req_cluster))
+
+  if not candidates:
+    return None
+
+  job_cluster_uuid = _str_field(
+      _dict_field(job_dict, "placement"), "clusterUuid"
+  )
+  selected: Optional[Dict[str, Any]] = None
+  if job_cluster_uuid:
+    for cand_uuid, req_cluster in candidates:
+      if cand_uuid == job_cluster_uuid:
+        selected = req_cluster
+        break
+    if selected is None:
+      for cand_uuid, req_cluster in candidates:
+        if not cand_uuid:
+          selected = req_cluster
+          break
+  else:
+    selected = candidates[0][1]
+
+  if selected is None:
+    return None
+
+  raw_cfg = _dict_field(selected, "config")
+  cfg = dict(raw_cfg)
+  gce_cfg = dict(_dict_field(raw_cfg, "gceClusterConfig"))
+  image_ver = _str_field(_dict_field(raw_cfg, "softwareConfig"), "imageVersion")
+  # Dataproc GCE images 2.2+ default to internal-IP-only when omitted.
+  if gce_cfg.get("internalIpOnly") is None and _image_version_is_2_2_or_newer(
+      image_ver
+  ):
+    gce_cfg["internalIpOnly"] = True
+  if gce_cfg:
+    cfg["gceClusterConfig"] = gce_cfg
+
+  return {
+      "clusterName": _str_field(selected, "clusterName", cluster_name),
+      "config": cfg,
+      "_cluster_source": "create_cluster_audit_log",
+  }
+
+
 def _fetch_workload(
     project: str,
     region: str,
@@ -423,6 +644,7 @@ def _fetch_workload(
     cluster_name = _str_field(_dict_field(job_dict, "placement"), "clusterName")
     cluster_dict = None
     if cluster_name:
+      describe_warnings: List[str] = []
       raw_cluster = _run_gcloud_json(
           runner,
           [
@@ -433,12 +655,32 @@ def _fetch_workload(
               f"--project={project}",
               f"--region={region}",
           ],
-          warnings,
+          describe_warnings,
           f"clusters describe '{cluster_name}'",
           fatal=False,
       )
       if raw_cluster is not None:
         cluster_dict = _as_dict(raw_cluster)
+      else:
+        not_found = any(_is_not_found_error(w) for w in describe_warnings)
+        log_warnings: List[str] = []
+        recovered = None
+        if not_found:
+          recovered = _recover_deleted_cluster_from_audit_log(
+              project, region, cluster_name, job_dict, runner, log_warnings
+          )
+        if recovered is not None:
+          cluster_dict = recovered
+          warnings.append(
+              f"clusters describe '{cluster_name}' returned NOT_FOUND;"
+              " recovered creation-time config from Cloud Audit Logs"
+              " (CreateCluster). Subsequent UpdateCluster changes and"
+              " server-side defaults not present in the create request may not"
+              " be reflected."
+          )
+        else:
+          warnings.extend(describe_warnings)
+          warnings.extend(log_warnings)
     return job_dict, cluster_dict
 
   raise InspectorError(f"Unsupported workload kind: {workload_kind}")
@@ -467,7 +709,7 @@ def _extract_common_header(
     runtime_version = _str_field(
         _dict_field(workload, "runtimeConfig"), "version"
     )
-  return {
+  header: Dict[str, Any] = {
       "workload_type": workload_kind,
       "workload_id": workload_id,
       "project": project,
@@ -477,6 +719,10 @@ def _extract_common_header(
       "state_message": state_message,
       "runtime_version": runtime_version,
   }
+  cluster_source = _str_field(cluster, "_cluster_source")
+  if cluster_source:
+    header["cluster_source"] = cluster_source
+  return header
 
 
 def _normalize_prop_key(raw_key: Any) -> str:
@@ -2905,6 +3151,8 @@ def format_markdown(report: Dict[str, Any]) -> str:
   ]
   if report.get("cluster_name"):
     lines.append(f"- cluster_name: `{report['cluster_name']}`")
+  if report.get("cluster_source"):
+    lines.append(f"- cluster_source: `{report['cluster_source']}`")
   state_disp = _str_field(report, "state", "UNKNOWN")
   ver_disp = _str_field(report, "runtime_version", "default")
   lines.extend([
@@ -3013,11 +3261,25 @@ def format_markdown(report: Dict[str, Any]) -> str:
               f"- usable_hosts_estimate: `{sub['usable_hosts_estimate']}`"
               " (total capacity, not free IPs)"
           ),
-          (
-              "- private_ip_google_access:"
-              f" `{sub['private_ip_google_access']}`"
-          ),
+          f"- private_ip_google_access: `{sub['private_ip_google_access']}`",
       ])
+      if report.get("workload_type") in ("batch", "session"):
+        host = report.get("effective_host_project")
+        if host and host != report.get("project"):
+          lines.append(
+              "- note: Dataproc doesn't change Private Google Access on a"
+              " Shared VPC subnet in another project. If it is `False`, the"
+              " workload fails at startup until a network administrator of"
+              f" `{host}` turns it on. It reaches only Google APIs."
+          )
+        else:
+          lines.append(
+              "- note: Dataproc turns Private Google Access on when a workload"
+              " starts on a subnet in its own project, unless the Dataproc"
+              " Service Agent lacks permission to change the subnet. So"
+              " `False` on a subnet of this project doesn't block a new batch"
+              " or session there. It reaches only Google APIs."
+          )
     lines.append("")
     lines.append("## Cloud NAT Gateways")
     if report["cloud_nats"]:
@@ -3207,9 +3469,24 @@ def build_parser() -> argparse.ArgumentParser:
       )
   )
   target = parser.add_mutually_exclusive_group(required=True)
-  target.add_argument("--batch_id", help="Dataproc Serverless batch ID")
-  target.add_argument("--session_id", help="Dataproc interactive session ID")
-  target.add_argument("--job_id", help="Dataproc cluster job ID")
+  target.add_argument(
+      "--batch_id",
+      "--batch-id",
+      dest="batch_id",
+      help="Dataproc Serverless batch ID",
+  )
+  target.add_argument(
+      "--session_id",
+      "--session-id",
+      dest="session_id",
+      help="Dataproc interactive session ID",
+  )
+  target.add_argument(
+      "--job_id",
+      "--job-id",
+      dest="job_id",
+      help="Dataproc cluster job ID",
+  )
 
   parser.add_argument(
       "--project", help="GCP project ID (default: active gcloud project)"
@@ -3229,6 +3506,8 @@ def build_parser() -> argparse.ArgumentParser:
   )
   parser.add_argument(
       "--secret_id",
+      "--secret-id",
+      dest="secret_id",
       help=(
           "Optional Secret Manager secret ID or resource path to inspect"
           " version states and IAM bindings (--action=identity)"
@@ -3236,6 +3515,8 @@ def build_parser() -> argparse.ArgumentParser:
   )
   parser.add_argument(
       "--target_port",
+      "--target-port",
+      dest="target_port",
       type=int,
       help=(
           "Port of a failed connection (e.g. 5432, 3306, 443) for"
@@ -3247,12 +3528,16 @@ def build_parser() -> argparse.ArgumentParser:
   )
   parser.add_argument(
       "--target_protocol",
+      "--target-protocol",
+      dest="target_protocol",
       choices=["tcp", "udp"],
       default="tcp",
       help="Protocol for --target_port (default: %(default)s)",
   )
   parser.add_argument(
       "--target_ip",
+      "--target-ip",
+      dest="target_ip",
       help=(
           "Optional remote IP address of the connection: the destination for"
           " egress, the source for ingress. For egress it also gives a route"
@@ -3263,6 +3548,8 @@ def build_parser() -> argparse.ArgumentParser:
   )
   parser.add_argument(
       "--target_direction",
+      "--target-direction",
+      dest="target_direction",
       choices=["egress", "ingress"],
       default="egress",
       help=(

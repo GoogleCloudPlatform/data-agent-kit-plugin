@@ -199,9 +199,7 @@ class SparkEnvInspectorIdentityTest(unittest.TestCase):
         auth_props["spark.sql.catalog.lake.header.X-Iceberg-Access-Delegation"],
         "vended-credentials",
     )
-    self.assertEqual(
-        auth_props["spark.hadoop.fs.s3a.secret.key"], "<REDACTED>"
-    )
+    self.assertEqual(auth_props["spark.hadoop.fs.s3a.secret.key"], "<REDACTED>")
     self.assertEqual(
         auth_props["spark.sql.catalog.lake.credential"], "<REDACTED>"
     )
@@ -209,9 +207,7 @@ class SparkEnvInspectorIdentityTest(unittest.TestCase):
         auth_props["spark.sql.catalog.lake.header.Authorization"],
         "<REDACTED>",
     )
-    self.assertEqual(
-        auth_props["spark.ssl.keyStorePassphrase"], "<REDACTED>"
-    )
+    self.assertEqual(auth_props["spark.ssl.keyStorePassphrase"], "<REDACTED>")
     self.assertNotIn("CleartextSecret123!", stdout)
     self.assertNotIn("OAuthSecret456", stdout)
     self.assertNotIn("SecretBearerToken", stdout)
@@ -482,6 +478,7 @@ class SparkEnvInspectorIdentityTest(unittest.TestCase):
             "",
             not_found_err,
         ),
+        "logging read": (0, [], ""),
         "projects describe my-gcp-project": (
             0,
             {"projectNumber": "555666777888"},
@@ -626,12 +623,10 @@ class SparkEnvInspectorNetworkTest(unittest.TestCase):
         "ipCidrRange": "10.10.0.0/20",
         "privateIpGoogleAccess": True,
     }
-    routers_payload = [
-        {
-            "name": "ingest-router",
-            "network": "projects/my-gcp-project/global/networks/ingest-vpc",
-        }
-    ]
+    routers_payload = [{
+        "name": "ingest-router",
+        "network": "projects/my-gcp-project/global/networks/ingest-vpc",
+    }]
     nats_payload = [
         {
             "name": "ingest-nat",
@@ -641,9 +636,7 @@ class SparkEnvInspectorNetworkTest(unittest.TestCase):
         {
             "name": "private-inter-vpc-nat",
             "type": "PRIVATE",
-            "sourceSubnetworkIpRangesToNat": (
-                "ALL_SUBNETWORKS_ALL_IP_RANGES"
-            ),
+            "sourceSubnetworkIpRangesToNat": "ALL_SUBNETWORKS_ALL_IP_RANGES",
         },
         {
             "name": "secondary-only-nat",
@@ -684,23 +677,19 @@ class SparkEnvInspectorNetworkTest(unittest.TestCase):
             "denied": [{"IPProtocol": "all"}],
         },
     ]
-    dns_payload = [
-        {
-            "name": "corp-db-private-zone",
-            "dnsName": "db.internal.example.",
-            "visibility": "private",
-            "privateVisibilityConfig": {
-                "networks": [
-                    {
-                        "networkUrl": (
-                            "https://www.googleapis.com/compute/v1/projects/"
-                            "my-gcp-project/global/networks/isolated-vpc"
-                        )
-                    }
-                ]
-            },
-        }
-    ]
+    dns_payload = [{
+        "name": "corp-db-private-zone",
+        "dnsName": "db.internal.example.",
+        "visibility": "private",
+        "privateVisibilityConfig": {
+            "networks": [{
+                "networkUrl": (
+                    "https://www.googleapis.com/compute/v1/projects/"
+                    "my-gcp-project/global/networks/isolated-vpc"
+                )
+            }]
+        },
+    }]
     network_payload = {
         "name": "ingest-vpc",
         "networkFirewallPolicyEnforcementOrder": "AFTER_CLASSIC_FIREWALL",
@@ -939,6 +928,7 @@ class SparkEnvInspectorNetworkTest(unittest.TestCase):
             "",
             "ERROR: NOT_FOUND: Cluster gone-cluster",
         ),
+        "logging read": (0, [], ""),
         "compute networks subnets describe default": (0, subnet_minimal, ""),
         "compute routers list": (0, [{"name": "r1", "network": "default"}], ""),
         "compute firewall-rules list": (
@@ -1557,15 +1547,13 @@ class SparkEnvInspectorClasspathTest(unittest.TestCase):
     self.assertEqual(rep_22["jar_file_uris"], ["gs://bkt/custom_2.12-1.0.jar"])
     self.assertEqual(
         rep_22["classified_jars"],
-        [
-            {
-                "artifact": "gs://bkt/custom_2.12-1.0.jar",
-                "scala_binary_version": "2.12",
-                "spark_minor_version": None,
-                "scala_matches_runtime": True,
-                "spark_matches_runtime": None,
-            }
-        ],
+        [{
+            "artifact": "gs://bkt/custom_2.12-1.0.jar",
+            "scala_binary_version": "2.12",
+            "spark_minor_version": None,
+            "scala_matches_runtime": True,
+            "spark_matches_runtime": None,
+        }],
     )
     self.assertEqual(rep_22["file_uris"], ["gs://bkt/override-ca.pem"])
 
@@ -2262,9 +2250,7 @@ class SparkEnvInspectorRunnerMarkdownAndCliTest(unittest.TestCase):
         "secret_inspection": {
             "secret_project": "sec-p",
             "secret_id": "db-pw",
-            "principal_roles_on_secret": [
-                "roles/secretmanager.secretAccessor"
-            ],
+            "principal_roles_on_secret": ["roles/secretmanager.secretAccessor"],
             "versions": [{
                 "version": "1",
                 "state": "ENABLED",
@@ -2493,6 +2479,12 @@ class SparkEnvInspectorRunnerMarkdownAndCliTest(unittest.TestCase):
             "- ip_cidr_range: `10.0.0.0/28`",
             "- usable_hosts_estimate: `12` (total capacity, not free IPs)",
             "- private_ip_google_access: `False`",
+            (
+                "- note: Dataproc doesn't change Private Google Access on a"
+                " Shared VPC subnet in another project. If it is `False`, the"
+                " workload fails at startup until a network administrator of"
+                " `host-p` turns it on. It reaches only Google APIs."
+            ),
             "",
             "## Cloud NAT Gateways",
             (
@@ -2535,6 +2527,27 @@ class SparkEnvInspectorRunnerMarkdownAndCliTest(unittest.TestCase):
                 " bound_to_workload_network=`True` bound_networks=['vpc-1']"
             ),
         ]),
+    )
+    # A subnet in the workload's own project gets the same-project note,
+    # sessions get the same notes as batches, and cluster jobs get no note.
+    same_project = dict(net_populated, effective_host_project="proj-a")
+    self.assertIn(
+        "- note: Dataproc turns Private Google Access on when a workload"
+        " starts on a subnet in its own project, unless the Dataproc"
+        " Service Agent lacks permission to change the subnet. So"
+        " `False` on a subnet of this project doesn't block a new batch"
+        " or session there. It reaches only Google APIs.",
+        spark_env_inspector.format_markdown(same_project),
+    )
+    session = dict(net_populated, workload_type="session")
+    self.assertIn(
+        "- note: Dataproc doesn't change Private Google Access on a Shared"
+        " VPC subnet in another project.",
+        spark_env_inspector.format_markdown(session),
+    )
+    cluster_job = dict(net_populated, workload_type="job")
+    self.assertNotIn(
+        "- note: Dataproc", spark_env_inspector.format_markdown(cluster_job)
     )
 
     net_minimal = {
@@ -3193,8 +3206,10 @@ def _verdict_runner(
     subnets = [
         dict(
             subnet_payload,
-            region="https://www.googleapis.com/compute/v1/projects/p/regions/"
-            "us-central1",
+            region=(
+                "https://www.googleapis.com/compute/v1/projects/p/regions/"
+                "us-central1"
+            ),
         )
     ]
   if routes is None:
@@ -3861,7 +3876,9 @@ class SparkEnvInspectorFirewallVerdictTest(unittest.TestCase):
         )
     )
     self.assertEqual(vpc_part["verdict"], "INDETERMINATE")
-    self.assertIn("partly cover", vpc_part["unevaluated_rules"][0]["reasons"][0])
+    self.assertIn(
+        "partly cover", vpc_part["unevaluated_rules"][0]["reasons"][0]
+    )
     other_subnet = _policy(
         "net-pol",
         "NETWORK",
@@ -3923,7 +3940,9 @@ class SparkEnvInspectorFirewallVerdictTest(unittest.TestCase):
     self.assertEqual(remote(["0.0.0.0/0"], None, None), "unknown")
     self.assertEqual(remote(["bogus"], None, None), "unknown")
     self.assertEqual(remote(["0.0.0.0/0", "::/0"], None, None), "match")
-    self.assertEqual(remote(["10.0.0.0/8", "2001:db8::/32"], None, None), "unknown")
+    self.assertEqual(
+        remote(["10.0.0.0/8", "2001:db8::/32"], None, None), "unknown"
+    )
     self.assertEqual(remote(["::/0"], None, 4), "no_match")
     self.assertEqual(remote(["::/0"], ip("10.1.2.3"), 4), "no_match")
     self.assertEqual(remote([], None, None), "no_match")
@@ -4509,9 +4528,9 @@ class SparkEnvInspectorRouteVerdictTest(unittest.TestCase):
             ),
         ]),
     )
-    summary_md = markdown.split("## Connection Summary", 1)[1].split(
-        "\n\n", 1
-    )[0]
+    summary_md = markdown.split("## Connection Summary", 1)[1].split("\n\n", 1)[
+        0
+    ]
     self.assertEqual(
         "## Connection Summary" + summary_md,
         "\n".join([
@@ -4544,6 +4563,7 @@ class SparkEnvInspectorRouteVerdictTest(unittest.TestCase):
             "",
         ),
         "dataproc clusters describe gone": (1, "", "ERROR: NOT_FOUND"),
+        "logging read": (0, [], ""),
     })
     report = spark_env_inspector.inspect_network(
         "p", "us-central1", "job", "j-1", runner, 5432, target_ip="10.1.1.1"
@@ -4552,6 +4572,433 @@ class SparkEnvInspectorRouteVerdictTest(unittest.TestCase):
     self.assertEqual(
         report["connection_summary"]["indeterminate"], ["route", "firewall"]
     )
+
+
+class DeletedClusterAuditLogFallbackTest(unittest.TestCase):
+
+  def test_deleted_cluster_recovers_default_sa_iam_scopes_and_classpath(self):
+    job_payload = {
+        "placement": {
+            "clusterName": "ephemeral-lakehouse",
+            "clusterUuid": "uuid-target-1",
+        },
+        "status": {"state": "ERROR", "stateStartTime": "2026-11-06T05:25:00Z"},
+        "statusHistory": [
+            {
+                "state": "PENDING",
+                "stateStartTime": "2026-11-06T05:20:01.123456789Z",
+            },
+            {"state": "RUNNING", "stateStartTime": "2026-11-06T05:21:00Z"},
+        ],
+        "pysparkJob": {"mainPythonFileUri": "gs://bkt/job.py"},
+    }
+    # Simulate an LRO pair: last=True entry has cluster_uuid (no request),
+    # first=True entry has CreateClusterRequest (empty serviceAccount ->
+    # default Compute Engine SA, image 3.0 -> Spark 4.1 / Scala 2.13).
+    audit_entries = [
+        {
+            "operation": {"id": "op-1", "last": True},
+            "resource": {
+                "type": "cloud_dataproc_cluster",
+                "labels": {"cluster_uuid": "uuid-target-1"},
+            },
+            "protoPayload": {
+                "methodName": (
+                    "google.cloud.dataproc.v1.ClusterController.CreateCluster"
+                ),
+            },
+        },
+        {
+            "operation": {"id": "op-1", "first": True},
+            "protoPayload": {
+                "methodName": (
+                    "google.cloud.dataproc.v1.ClusterController.CreateCluster"
+                ),
+                "request": {
+                    "cluster": {
+                        "clusterName": "ephemeral-lakehouse",
+                        "config": {
+                            "gceClusterConfig": {
+                                "serviceAccountScopes": [
+                                    "https://www.googleapis.com/auth/cloud-platform"
+                                ],
+                                "subnetworkUri": (
+                                    "projects/my-proj/regions/us-central1/subnetworks/dp-sub"
+                                ),
+                            },
+                            "softwareConfig": {
+                                "imageVersion": "3.0-debian13",
+                                "optionalComponents": ["ICEBERG"],
+                                "properties": {
+                                    "spark:spark.sql.catalog.bl": (
+                                        "org.apache.iceberg.spark.SparkCatalog"
+                                    )
+                                },
+                            },
+                        },
+                    }
+                },
+            },
+        },
+    ]
+    default_sa = "999888777666-compute@developer.gserviceaccount.com"
+    runner = _FakeGcloud({
+        "dataproc jobs describe job-del-1": (0, job_payload, ""),
+        "dataproc clusters describe ephemeral-lakehouse": (
+            1,
+            "",
+            "ERROR: NOT_FOUND: Cluster ephemeral-lakehouse",
+        ),
+        "logging read": (0, audit_entries, ""),
+        "projects describe my-proj": (
+            0,
+            {"projectNumber": "999888777666"},
+            "",
+        ),
+        "projects get-iam-policy my-proj": (
+            0,
+            {
+                "bindings": [{
+                    "role": "roles/dataproc.worker",
+                    "members": [f"serviceAccount:{default_sa}"],
+                }]
+            },
+            "",
+        ),
+        "compute networks subnets describe dp-sub": (
+            0,
+            {
+                "name": "dp-sub",
+                "network": "projects/my-proj/global/networks/dp-vpc",
+                "ipCidrRange": "10.0.0.0/24",
+                "privateIpGoogleAccess": True,
+            },
+            "",
+        ),
+        "compute routers list": (0, [], ""),
+        "compute networks describe dp-vpc": (0, {}, ""),
+        "compute firewall-rules list": (0, [], ""),
+        "compute networks get-effective-firewalls": (0, {}, ""),
+        "dns managed-zones list": (0, [], ""),
+    })
+
+    code, stdout, stderr = _run_cli(
+        [
+            "--project=my-proj",
+            "--region=us-central1",
+            "--job-id=job-del-1",
+            "--action=identity",
+            "--format=json",
+        ],
+        runner,
+    )
+    self.assertEqual(code, 0, msg=stderr)
+    rep = json.loads(stdout)
+    self.assertEqual(rep["cluster_source"], "create_cluster_audit_log")
+    self.assertEqual(rep["effective_service_account"], default_sa)
+    self.assertTrue(rep["default_service_account_inferred"])
+    self.assertEqual(rep["effective_principal"], f"serviceAccount:{default_sa}")
+    self.assertEqual(rep["project_iam_roles"], ["roles/dataproc.worker"])
+    self.assertEqual(
+        rep["service_account_scopes"],
+        ["https://www.googleapis.com/auth/cloud-platform"],
+    )
+    self.assertEqual(rep["runtime_version"], "3.0-debian13")
+    self.assertTrue(
+        any("UpdateCluster" in w and "NOT_FOUND" in w for w in rep["warnings"]),
+        msg=rep["warnings"],
+    )
+
+    # Filter must bound timestamp to latest job stateStartTime (so LRO last
+    # entries for jobs submitted during CREATING stay in range) and omit
+    # --freshness.
+    logging_calls = [c for c in runner.calls if c and c[0] == "logging"]
+    self.assertEqual(len(logging_calls), 1)
+    self.assertIn('timestamp<="2026-11-06T05:25:00Z"', logging_calls[0][2])
+    self.assertNotIn("--freshness=400d", logging_calls[0])
+
+    # Markdown output surfaces cluster_source cleanly.
+    code_md, md_out, _ = _run_cli(
+        [
+            "--project=my-proj",
+            "--job-id=job-del-1",
+            "--action=identity",
+        ],
+        runner,
+    )
+    self.assertEqual(code_md, 0)
+    self.assertIn("- cluster_source: `create_cluster_audit_log`", md_out)
+
+    # Classpath and network also benefit from the recovered config.
+    cp = spark_env_inspector.inspect_classpath(
+        "my-proj", "us-central1", "job", "job-del-1", runner
+    )
+    self.assertEqual(cp["cluster_source"], "create_cluster_audit_log")
+    self.assertEqual(cp["runtime_spark_version"], "4.1")
+    self.assertEqual(cp["runtime_scala_binary_version"], "2.13")
+    self.assertEqual(cp["optional_components"], ["ICEBERG"])
+
+    net = spark_env_inspector.inspect_network(
+        "my-proj", "us-central1", "job", "job-del-1", runner
+    )
+    self.assertEqual(net["cluster_source"], "create_cluster_audit_log")
+    self.assertEqual(net["effective_subnetwork"], "dp-sub")
+    # Image 3.0 omits internalIpOnly -> inferred True for 2.2+.
+    self.assertTrue(net["internal_ip_only"])
+
+  def test_audit_log_skips_failed_create_and_mismatched_uuid(self):
+    job_payload = {
+        "placement": {
+            "clusterName": "reused-name",
+            "clusterUuid": "uuid-expected",
+        },
+        "status": {"state": "ERROR"},
+    }
+    audit_entries = [
+        # Asynchronous LRO failure: operation.last has non-zero status while
+        # operation.first had an empty status; both share op-async-fail and
+        # must be skipped.
+        {
+            "operation": {"id": "op-async-fail", "last": True},
+            "protoPayload": {
+                "status": {"code": 8, "message": "RESOURCE_EXHAUSTED"},
+            },
+        },
+        {
+            "operation": {"id": "op-async-fail", "first": True},
+            "protoPayload": {
+                "request": {
+                    "cluster": {
+                        "clusterName": "reused-name",
+                        "clusterUuid": "uuid-expected",
+                        "config": {
+                            "gceClusterConfig": {
+                                "serviceAccount": (
+                                    "async-bad@p.iam.gserviceaccount.com"
+                                )
+                            }
+                        },
+                    }
+                },
+            },
+        },
+        # Synchronous failed create attempt must be ignored.
+        {
+            "operation": {"id": "op-failed"},
+            "protoPayload": {
+                "status": {"code": 7, "message": "PERMISSION_DENIED"},
+                "request": {
+                    "cluster": {
+                        "clusterName": "reused-name",
+                        "clusterUuid": "uuid-expected",
+                        "config": {
+                            "gceClusterConfig": {
+                                "serviceAccount": (
+                                    "bad@p.iam.gserviceaccount.com"
+                                )
+                            }
+                        },
+                    }
+                },
+            },
+        },
+        # Different cluster UUID reusing the same name must not match.
+        {
+            "operation": {"id": "op-other"},
+            "resource": {"labels": {"cluster_uuid": "uuid-different"}},
+            "protoPayload": {
+                "request": {
+                    "cluster": {
+                        "clusterName": "reused-name",
+                        "config": {
+                            "gceClusterConfig": {
+                                "serviceAccount": (
+                                    "other@p.iam.gserviceaccount.com"
+                                )
+                            }
+                        },
+                    }
+                }
+            },
+        },
+        # Matching UUID entry.
+        {
+            "operation": {"id": "op-match"},
+            "protoPayload": {
+                "response": {"metadata": {"clusterUuid": "uuid-expected"}},
+                "request": {
+                    "cluster": {
+                        "clusterName": "reused-name",
+                        "config": {
+                            "gceClusterConfig": {
+                                "serviceAccount": (
+                                    "good@p.iam.gserviceaccount.com"
+                                ),
+                                "internalIpOnly": False,
+                            },
+                            "softwareConfig": {"imageVersion": "2.2-debian12"},
+                        },
+                    }
+                },
+            },
+        },
+    ]
+    runner = _FakeGcloud({
+        "dataproc jobs describe j-reused": (0, job_payload, ""),
+        "dataproc clusters describe reused-name": (1, "", "ERROR: NOT_FOUND"),
+        "logging read": (0, audit_entries, ""),
+        "projects get-iam-policy my-proj": (0, {"bindings": []}, ""),
+    })
+    rep = spark_env_inspector.inspect_identity(
+        "my-proj", "us-central1", "job", "j-reused", runner
+    )
+    self.assertEqual(
+        rep["effective_service_account"], "good@p.iam.gserviceaccount.com"
+    )
+    # Job has no timestamps -> --freshness=400d is passed.
+    logging_calls = [c for c in runner.calls if c and c[0] == "logging"]
+    self.assertIn("--freshness=400d", logging_calls[0])
+
+    # Explicit internalIpOnly=False is preserved even on image 2.2+.
+    _, recovered_cluster = spark_env_inspector._fetch_workload(
+        "my-proj", "us-central1", "job", "j-reused", runner, []
+    )
+    self.assertFalse(
+        recovered_cluster["config"]["gceClusterConfig"]["internalIpOnly"]
+    )
+
+  def test_audit_log_not_queried_on_permission_denied_and_rejects_uuid_mismatch(
+      self,
+  ):
+    # Include "404" in the cluster name to ensure PERMISSION_DENIED is never
+    # misclassified as NOT_FOUND by a naive substring check.
+    runner_403 = _FakeGcloud({
+        "dataproc jobs describe j-403": (
+            0,
+            {
+                "placement": {"clusterName": "live-cluster-404"},
+                "status": {"state": "ERROR"},
+            },
+            "",
+        ),
+        "dataproc clusters describe live-cluster-404": (
+            1,
+            "",
+            "ERROR: PERMISSION_DENIED: dataproc.clusters.get",
+        ),
+    })
+    warnings_403 = []
+    _, cluster_403 = spark_env_inspector._fetch_workload(
+        "my-proj", "us-central1", "job", "j-403", runner_403, warnings_403
+    )
+    self.assertIsNone(cluster_403)
+    self.assertFalse(any(c[0] == "logging" for c in runner_403.calls))
+    self.assertEqual(len(warnings_403), 1)
+
+    # When every audit entry has a conflicting cluster_uuid, return None.
+    runner_mismatch = _FakeGcloud({
+        "dataproc jobs describe j-mm": (
+            0,
+            {
+                "placement": {
+                    "clusterName": "c-mm",
+                    "clusterUuid": "uuid-want",
+                },
+                "status": {"state": "ERROR"},
+            },
+            "",
+        ),
+        "dataproc clusters describe c-mm": (1, "", "ERROR: NOT_FOUND"),
+        "logging read": (
+            0,
+            [{
+                "resource": {"labels": {"cluster_uuid": "uuid-wrong"}},
+                "protoPayload": {
+                    "request": {
+                        "cluster": {"clusterName": "c-mm", "config": {}}
+                    }
+                },
+            }],
+            "",
+        ),
+    })
+    warnings_mm = []
+    _, cluster_mm = spark_env_inspector._fetch_workload(
+        "my-proj", "us-central1", "job", "j-mm", runner_mismatch, warnings_mm
+    )
+    self.assertIsNone(cluster_mm)
+    self.assertEqual(len(warnings_mm), 1)
+    self.assertIn("NOT_FOUND", warnings_mm[0])
+
+  def test_audit_log_errors_surface_in_warnings_alongside_not_found(self):
+    job_payload = {
+        "placement": {"clusterName": "gone-c"},
+        "status": {"state": "ERROR"},
+    }
+    # 1. PERMISSION_DENIED on logging.logEntries.list is reported.
+    runner_perm = _FakeGcloud({
+        "dataproc jobs describe j-log-403": (0, job_payload, ""),
+        "dataproc clusters describe gone-c": (1, "", "ERROR: NOT_FOUND"),
+        "logging read": (
+            1,
+            "",
+            "ERROR: PERMISSION_DENIED: logging.logEntries.list",
+        ),
+    })
+    warnings_perm = []
+    _, cluster_perm = spark_env_inspector._fetch_workload(
+        "my-proj", "us-central1", "job", "j-log-403", runner_perm, warnings_perm
+    )
+    self.assertIsNone(cluster_perm)
+    self.assertEqual(len(warnings_perm), 2)
+    self.assertIn("NOT_FOUND", warnings_perm[0])
+    self.assertIn("PERMISSION_DENIED", warnings_perm[1])
+
+    # 2. Invalid JSON from logging read is also reported.
+    runner_bad_json = _FakeGcloud({
+        "dataproc jobs describe j-log-json": (0, job_payload, ""),
+        "dataproc clusters describe gone-c": (1, "", "ERROR: NOT_FOUND"),
+        "logging read": (0, "{not valid json", ""),
+    })
+    warnings_json = []
+    _, cluster_json = spark_env_inspector._fetch_workload(
+        "my-proj",
+        "us-central1",
+        "job",
+        "j-log-json",
+        runner_bad_json,
+        warnings_json,
+    )
+    self.assertIsNone(cluster_json)
+    self.assertEqual(len(warnings_json), 2)
+    self.assertIn("invalid JSON", warnings_json[1])
+
+  def test_hyphenated_cli_aliases_parse_to_canonical_dests(self):
+    parser = spark_env_inspector.build_parser()
+    args_batch = parser.parse_args([
+        "--batch-id=b1",
+        "--action=network",
+        "--target-port=5432",
+        "--target-protocol=udp",
+        "--target-ip=10.0.0.1",
+        "--target-direction=ingress",
+    ])
+    self.assertEqual(args_batch.batch_id, "b1")
+    self.assertEqual(args_batch.target_port, 5432)
+    self.assertEqual(args_batch.target_protocol, "udp")
+    self.assertEqual(args_batch.target_ip, "10.0.0.1")
+    self.assertEqual(args_batch.target_direction, "ingress")
+
+    args_sess = parser.parse_args([
+        "--session-id=s1",
+        "--action=identity",
+        "--secret-id=sec1",
+    ])
+    self.assertEqual(args_sess.session_id, "s1")
+    self.assertEqual(args_sess.secret_id, "sec1")
+
+    args_job = parser.parse_args(["--job-id=j1", "--action=classpath"])
+    self.assertEqual(args_job.job_id, "j1")
 
 
 if __name__ == "__main__":
