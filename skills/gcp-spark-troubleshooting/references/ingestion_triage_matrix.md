@@ -127,8 +127,9 @@ without a listener on that port.
     `restricted.googleapis.com`. A deleted default route breaks API access even
     with Private Google Access enabled.
     -   `False` on a subnet in the workload's own project doesn't block a new
-        workload there. Under a running cluster, it means that the VMs reach
-        Google APIs only through another path, such as Cloud NAT.
+        Serverless workload or cut it off from Google APIs. Under a running
+        cluster, it means that the VMs reach Google APIs only through another
+        path, such as Cloud NAT.
     -   On a Shared VPC subnet in another project, `False` fails the workload at
         startup until a network administrator of the host project turns it on.
 -   **Public internet endpoints** (other clouds' object stores, public APIs,
@@ -222,25 +223,28 @@ without a listener on that port.
     `3.1` to `3.5`). Image `3.0` runs Spark `4.1` on Scala `2.13`.
 -   **Binary matching**: `_2.12` and `_2.13` artifacts are incompatible, and
     connectors built for another Spark minor version (names such as
-    `spark-3.5-...` or `...-runtime-3.5_2.13`) can fail on Spark 4 even with the
-    right Scala suffix (`NoSuchMethodError`, `NoClassDefFoundError`,
-    `AbstractMethodError`). `classified_jars` (`spark_env_inspector.py
-    --action=classpath`) compares both versions with the runtime. Note that
-    Serverless `2.2` uses Scala `2.13` while image `2.2` uses `2.12`. Pure Java
-    JDBC drivers carry neither version.
+    `spark-3.5-...` or `...-runtime-3.5_2.13`) are binary-incompatible with
+    Spark 4 even when the Scala suffix (`_2.13`) matches (`NoSuchMethodError`,
+    `NoClassDefFoundError`, `AbstractMethodError`). Never attach a Spark 3.5 or
+    4.1 build on runtime `3.0` (Spark 4.0). `classified_jars`
+    (`spark_env_inspector.py --action=classpath`) compares both versions with
+    the runtime. Note that Serverless `2.2` uses Scala `2.13` while image `2.2`
+    uses `2.12`. Pure Java JDBC drivers carry neither version.
 -   **Spark 4 defaults**: ANSI SQL mode is on, so casts, overflows, and division
     by zero that used to produce `NULL` now fail (see Section 4). Planning a
     runtime upgrade belongs to the `gcp-managed-spark-upgrades` skill.
 
 ### Bundled vs. External Connector JARs
 
--   Serverless runtimes bundle the Cloud Storage and BigQuery connectors
-    (versions are listed in each runtime's release notes). Change the BigQuery
-    connector with `dataproc.sparkBqConnector.version` or
+-   Serverless runtimes bundle the Cloud Storage, BigQuery, and Iceberg (`2.2+`
+    and `3.0`) connectors (versions are listed in each runtime's release notes).
+    Change the BigQuery connector with `dataproc.sparkBqConnector.version` or
     `dataproc.sparkBqConnector.uri` instead of adding a second copy with
-    `--jars`. GCE images provide Iceberg through the `ICEBERG` optional
-    component; otherwise attach the runtime JAR that matches the image's Spark
-    and Scala versions.
+    `--jars`, and drop any mismatched external Iceberg JAR on Serverless rather
+    than substituting a JAR for another Spark version from `gs://spark-lib/`.
+    GCE images provide Iceberg through the `ICEBERG` optional component;
+    otherwise attach the runtime JAR that matches both the image's Spark and
+    Scala versions.
 -   Connectors outside the runtime (such as the Spanner connector or vendor JDBC
     drivers) fail with `ClassNotFoundException` or `DATA_SOURCE_NOT_FOUND`
     unless attached through `--jars`/`jarFileUris` or `spark.jars.packages`.
@@ -372,17 +376,24 @@ complete remote script with `scripts/spark_code_inspector.py`:
     Parquet, ORC, and Avro (with any internal codec) and bzip2 or uncompressed
     text are splittable.
 -   **Partition Skew**: Compare `task_quantile_metrics.duration_millis.maximum`
-    and the input byte/record quantiles with `percentile_50`. Check that
-    Adaptive Query Execution skew handling is on (the default from Spark 3.2)
-    and tune its thresholds, check join and exchange sizes
-    (`spark_applications.py --action=sql`) and whether hints or
-    `spark.sql.autoBroadcastJoinThreshold` prevent broadcasting a small side, or
-    salt hot keys.
+    and the input byte/record quantiles with `percentile_50`. Adaptive Query
+    Execution (on by default from Spark 3.2) splits a skewed join partition only
+    when it exceeds
+    `spark.sql.adaptive.skewJoin.skewedPartitionThresholdInBytes` (256 MB by
+    default) and several times the median, and never splits the output of a user
+    `repartition(N, col)`. For a hot key below that size, broadcast the small
+    side and drop any repartition on the key, which keeps the hot key in one
+    task (check join sizes with `spark_applications.py --action=sql`, and remove
+    join hints or a `spark.sql.autoBroadcastJoinThreshold` setting that block
+    the broadcast), or salt the key. A keyless `repartition(N)` doesn't help
+    while a sort-merge join shuffles on the key again.
 -   **Row-Wise Python UDFs**: `@udf` functions move rows one at a time between
     the JVM and Python workers (`BatchEvalPython` in the plan, which the bundled
     tools do not print). Find them in the code with
     `scripts/spark_code_inspector.py` and replace them with built-in functions
-    or vectorized `@pandas_udf` functions.
+    from `pyspark.sql.functions` (string, hash, date, and JSON functions cover
+    most row logic). Use a vectorized `@pandas_udf` only for logic that no
+    built-in function expresses.
 -   **Small-File Overhead**: Many short tasks that each read little data mean
     scheduling dominates. Look for many small input files or a
     `spark.sql.files.maxPartitionBytes` far below its default; compact files,

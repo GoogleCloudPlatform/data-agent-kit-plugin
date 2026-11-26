@@ -14,16 +14,20 @@ every fix in it against this list. The mechanisms behind each check are in
 the check.
 
 1.  **Every fault**: Report each fault you found, and keep later blockers apart
-    from the root cause. Compare each catalog and connector setting in the code
-    with the matrix: for example, an Iceberg REST catalog without `uri` or auth
-    settings fails once the job reaches it.
+    from the root cause. Missing current project IAM roles that didn't cause the
+    logged error belong under Later Blockers or pre-rerun checks, not Root
+    Cause. Compare each catalog and connector setting in the code with the
+    matrix: for example, an Iceberg REST catalog without `uri` or auth settings
+    fails once the job reaches it.
 2.  **CMEK keys**: For each bucket the workload uses, run `gcloud storage
     buckets describe gs://<BUCKET> --format="value(default_kms_key)"`, and read
     `gcloud kms keys get-iam-policy <KEY>` for that key or for a key that a
-    Cloud KMS error names. Grant `roles/cloudkms.cryptoKeyEncrypterDecrypter` on
-    the key itself, only to the service agent that the matrix's CMEK section
-    names for the resource (for a bucket, the Cloud Storage service agent of the
-    bucket's project), never to the workload's service account.
+    Cloud KMS error names. Without `--raw`, the API field name
+    `encryption.defaultKmsKeyName` prints nothing even when a key is set. Grant
+    `roles/cloudkms.cryptoKeyEncrypterDecrypter` on the key itself, only to the
+    service agent that the matrix's CMEK section names for the resource (for a
+    bucket, the Cloud Storage service agent of the bucket's project), never to
+    the workload's service account.
 3.  **Subnet capacity**: For IP space exhaustion, list the reservations in the
     host project and in the workload's project with `gcloud compute addresses
     list --project=<PROJECT> --regions=<REGION>
@@ -55,15 +59,17 @@ the check.
     is ANSI mode off.
 7.  **Data values and type drift**: Never invent values (such as placeholder
     keys), and never extract, parse, or truncate a value into a type that can't
-    hold it (such as digits pulled out of a text label), even when you note the
-    loss. When a column's values change type, propose a new nullable field whose
-    type holds them: the owner adds it, and your code writes the values there
-    and the `try_cast` result to the old field, for example
-    `F.col("<col>").alias("<new_field>"), F.expr("try_cast(<col> AS
-    <TARGET_TYPE>)").alias("<old_field>")`. If the old field is `REQUIRED`,
-    quarantine the rows it can't hold. Or leave the mapping to the data owner.
-    Offer no in-place type change that BigQuery doesn't support (Destination
-    Schema Alignment).
+    hold it (such as digits pulled out of a text label with `regexp_extract`),
+    even when you note the loss. Rows written as literals in the job's code are
+    data too: never edit their values to fit a schema. When a column's values
+    change type, propose a new nullable field whose type holds them: the owner
+    adds it, and your code writes the values there and the `try_cast` result to
+    the old field, for example `F.col("<col>").alias("<new_field>"),
+    F.expr("try_cast(<col> AS <TARGET_TYPE>)").alias("<old_field>")`. If the old
+    field is `REQUIRED`, or if no new field exists yet, write `NULL` via
+    `try_cast` where nullable, quarantine the rows whose original values don't
+    fit, and leave the new field or mapping to the data owner. Offer no in-place
+    type change that BigQuery doesn't support (Destination Schema Alignment).
 8.  **Write targets and schemas**: Compare the whole DataFrame schema with the
     table: every `REQUIRED` column must be non-nullable in the DataFrame, and
     every type and nested field must match. A null filter keeps the DataFrame's
@@ -74,9 +80,10 @@ the check.
     dataset or bucket in a fix, check that the workload principal can write
     there: `bq show` lists only a dataset's own access entries, so confirm with
     the troubleshoot-policy command in `references/spark_env_inspection.md`.
-9.  **BigQuery views**: Name the `materializationDataset` and check that the
-    workload principal can create tables there, or read the base tables
-    (Connector Configuration Requirements).
+9.  **BigQuery views**: Name the `materializationDataset` and read its access
+    entries to confirm the workload principal can create tables there (`READER`
+    access isn't enough), or read the base tables (Connector Configuration
+    Requirements).
 10. **Executor files**: Keep driver-only paths (such as `SparkFiles.get` called
     on the driver) out of executor connection settings (Executor Filesystem
     Isolation).
@@ -95,9 +102,11 @@ the check.
     service, identity, direction, and `vpcServiceControlsUniqueIdentifier`. A
     caller outside the perimeter needs an ingress rule on it, and an egress rule
     goes on the caller's own perimeter only when the caller is inside one. For a
-    JDBC TLS error, check each TLS property against the driver and the
-    connection path (JDBC TLS): PgJDBC has no `trustServerCertificate`, and
-    behind a Cloud SQL or AlloyDB connector the driver's own TLS stays off.
+    JDBC TLS or auth error, check each property against the driver and the
+    connection path (JDBC TLS): PgJDBC has no `trustServerCertificate`,
+    `enableIamAuth` works only with the Cloud SQL Java connector
+    (`socketFactory`), and behind a Cloud SQL or AlloyDB connector the driver's
+    own TLS stays off.
 13. **Commands**: Copy resource names, flags, and properties from the evidence.
     In `gcloud dataproc batches submit` and `gcloud dataproc jobs submit`, job
     arguments go after a bare `--` (there is no `--args` flag). A resubmitted

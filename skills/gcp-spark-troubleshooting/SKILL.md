@@ -3,7 +3,7 @@ name: gcp-spark-troubleshooting
 description: "Provides expert guidance for troubleshooting Google Cloud Spark and Dataproc workloads (Dataproc Serverless batches, interactive sessions, and standard Dataproc clusters), and inspecting, streaming, searching, tailing, or summarizing Spark driver outputs and event logs in Cloud Storage. Use when debugging, diagnosing, or performing Root Cause Analysis (RCA) on failed or slow Spark jobs (including failed reads or writes to BigQuery, Cloud Storage, Iceberg, or JDBC), PySpark scripts (.py), JVM archives (.jar), compressed event logs (.zst), or IAM, VPC Service Controls, VPC, and classpath errors such as OutOfMemoryError, 403 PERMISSION_DENIED, NoSuchMethodError, and ClassNotFoundException. Prefer it over BigQuery skills when the failing job is a Spark workload. Do NOT use for authoring new Spark jobs (use gcp-spark), planning or performing runtime version upgrades (use gcp-managed-spark-upgrades), or non-Spark engines such as Dataflow or BigQuery Data Transfer Service."
 license: Apache-2.0
 metadata:
-  version: v10
+  version: v11
   publisher: google
 ---
 
@@ -43,16 +43,14 @@ guess or hallucinate error causes; you use tools to gather factual evidence.
     fields you need (`--format="table(...)"`).
 -   **When you diagnose a failed or slow workload, ALWAYS read the first section
     of `references/rca_report_template.md` before you investigate.** Run the
-    checks that apply while you collect evidence, and check every fix against
-    them before you answer, even in a short answer.
--   **Read logs only with `scripts/spark_gcs_log_reader.py`**, which streams
-    them and is required for files over **20 MB**, including any `gs://` or
-    `https://storage.googleapis.com/` URI that you are given. NEVER write
-    notebooks or scripts to parse logs, submit jobs to process them, or download
-    multi-gigabyte logs.
--   **Read code only with `scripts/spark_code_inspector.py`.** NEVER `cat` or
-    text-decode a `.jar`, `.zip`, or `.class` file, and NEVER point the
-    inspector at a log: it truncates its output, which hides the failing tail.
+    checks that apply while you collect evidence. Before you answer, even
+    briefly, go through Final Answer Checks at the end of this file.
+-   **Read logs only with `scripts/spark_gcs_log_reader.py`**, not a raw GCS
+    read tool, for any `gs://` or `https://storage.googleapis.com/` log URI
+    (required over **20 MB**). NEVER parse or download multi-gigabyte logs.
+-   **Read code only with `scripts/spark_code_inspector.py`**, not a raw GCS
+    read tool. NEVER `cat` a `.jar`, `.zip`, or `.class`, and NEVER point the
+    inspector at a log (truncation hides the failing tail).
 -   **For a cluster job, read `driverOutputResourceUri` first**
     (`scripts/spark_gcs_log_reader.py --action=tail --lines=100`).
 -   **For a Serverless batch or session, follow Evidence Flow by Workload
@@ -224,7 +222,10 @@ rules, deleted-cluster audit-log fallback, and read-only resource checks.
 Use `scripts/spark_code_inspector.py --uri=<gs://...>` for the *remote* source
 of truth of a workload's code (run it with `--help` for the full interface):
 
--   `.py`, `.scala`, `.java`, `.sql`: prints the source.
+-   `.py`, `.scala`, `.java`, `.sql`: prints the source. Check the code for
+    casts, `createDataFrame` literal rows, BigQuery reads/writes, row-wise
+    `@udf`, keyed `repartition` or merge hints, `SparkFiles.get`, JDBC TLS/auth
+    properties, and `spark.sql.catalog.*` settings against Final Answer Checks.
 -   `.jar` / `.zip`: reports `Main-Class` and the class inventory. Start here
     for Java and Scala jobs.
 -   `--entry=<class>` (for example `com.example.MySparkJob`, or the
@@ -450,3 +451,50 @@ layer.
     stage tools: its job page in the Google Cloud console, its logs in Cloud
     Logging, and its describe command for the failing job (for Dataflow,
     `gcloud dataflow jobs describe <JOB_ID> --region=<REGION>`).
+
+--------------------------------------------------------------------------------
+
+## Final Answer Checks
+
+Before answering, even briefly, check every fix against these items (numbers
+refer to `references/rca_report_template.md`).
+
+-   **Unconfirmed failure**: a cause not tied to the workload's logs, state
+    message, or Spark application data; a user's summary isn't evidence.
+-   **Lossy or invented values (6, 7)**: a placeholder for a missing key, a
+    literal row edited in code, or digits pulled/truncated from text (such as
+    `regexp_extract`). Where a column can't hold values yet, use `try_cast`,
+    quarantine original rows, and leave mapping or new fields to the owner.
+-   **Unchecked casts (6)**: a `try_cast` without a quarantine output or a count
+    of the rows it rejects, or a check that tests only one of the cast columns.
+-   **Schemas (7, 8)**: a schema fix made without reading the live table schema,
+    a `REQUIRED` column left nullable, a column type or mode change offered as
+    the fix, or a corrected schema that the DataFrame you write doesn't use.
+-   **Unwritable targets (8, 9)**: a dataset or bucket in the fix, such as a
+    `materializationDataset`, whose write access you haven't confirmed (`READER`
+    access isn't enough; read its access entries or read the base table).
+-   **Unverified versions (5)**: a JAR for another Spark or Scala version (even
+    if a bucket lists only another version; Serverless `2.2+`/`3.0` bundles
+    Iceberg), an invented version, or a runtime change as the only fix. Runtime
+    `3.0` runs Spark 4.0 (ANSI on by default), not Spark 3.x.
+-   **Driver-only paths (10)**: a path that exists only on the driver (such as
+    `SparkFiles.get` called on the driver) in an executor setting.
+-   **Perimeters & JDBC (12)**: a VPC Service Controls fix without naming the
+    perimeter administrators and `vpcServiceControlsUniqueIdentifier`, or a JDBC
+    TLS/auth property the driver ignores (`trustServerCertificate` on PgJDBC,
+    `enableIamAuth` without the Cloud SQL connector).
+-   **Private Google Access (4)**: claiming `privateIpGoogleAccess=False` on a
+    subnet in the workload's own project blocks a Serverless batch or Google API
+    access (Dataproc enables it automatically at startup).
+-   **Skew & UDFs (11)**: keeping a hot-key `repartition(N, col)` or merge hint,
+    relying on AQE alone, or leaving a row-wise `@udf` where built-ins fit
+    (Partition Skew & Row-Wise Python UDFs in
+    `references/ingestion_triage_matrix.md`).
+-   **CMEK keys (2)**: a bucket with `default_kms_key` without reading the key's
+    IAM policy; grant `roles/cloudkms.cryptoKeyEncrypterDecrypter` only to the
+    Cloud Storage service agent.
+-   **Calls that succeeded & current IAM (1, 14)**: blaming a permission whose
+    call succeeded, or listing missing current project IAM roles under Root
+    Cause when the logged error isn't an IAM denial.
+-   **Commands (13)**: a flag or property that you didn't take from `--help` or
+    the evidence.
