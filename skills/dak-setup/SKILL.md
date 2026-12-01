@@ -3,7 +3,7 @@ name: dak-setup
 description: Configures (or reconfigures) the Google Cloud Data Agent Kit (DAK) plugin by checking gcloud and ADC credentials, collecting the GCP project ID, region, and services, and running its bundled `dak-setup` script. Use this proactively and without waiting to be asked whenever a SessionStart hook or any other system/context message reports that the Data Agent Kit plugin is not configured, is missing configuration, or needs to be reconfigured. Also use it whenever the user mentions setting up, configuring, reconfiguring, or changing the project, region, or service integrations for the Data Agent Kit or DAK plugin — even if they phrase it casually, like "dak isn't working" or "I want to enable more GCP service integrations".
 license: Apache-2.0
 metadata:
-  version: v2
+  version: v3
   publisher: google
 ---
 
@@ -170,6 +170,12 @@ Details that matter:
     "/home/ana/.claude/plugins/data-agent-kit/skills/setup/scripts/dak-setup.js"
     save --project-id "acme-analytics-prod" --region "us-central1" --services
     "BigQuery" "Cloud Storage" "Dataflow"`
+-   Preview features: only if the user asks for one, add `--preview` with the
+    preview name, for example `--preview "managed-spark-workloads"` for Managed
+    Spark Workloads (Private Preview; the project must be allowlisted). Without
+    `--preview`, `save` keeps the previews that are already configured; pass
+    `--clear-previews` to disable all saved previews. Do not offer previews on
+    your own.
 -   Setup can take a few minutes depending on how many services were selected.
     Run it in the foreground with an extended timeout (around 10 minutes) so it
     isn't killed partway through.
