@@ -1,7 +1,7 @@
 ---
 name: gcp-managed-spark-upgrades
 description: |
-  Upgrades Spark workloads on Google Cloud Managed Service for Apache Spark (formerly known as Dataproc) clusters and Serverless to a newer image or runtime version. Supports static compatibility analysis, code upgrade, build checks against the target version, and optional verification runs.
+  Upgrades Spark workloads on Google Cloud Managed Service for Apache Spark (formerly known as Dataproc) clusters and Serverless to a newer image or runtime version. Supports static compatibility analysis, code upgrade, build checks against the target version, optional verification runs, event-log-driven synthetic input data generation at configurable scale (1mb to 1tb), and optional pre- and post-upgrade output parity validation using event-log-driven synthetic data.
   Use when:
   - Upgrading Managed Spark versions (major, minor, or sub-minor) or assessing upgrade readiness.
   Example prompt:
@@ -10,21 +10,22 @@ description: |
   - Writing new Spark code.
   - Migrating non-Spark workloads (e.g., Hive/Flink to Spark).
   - Troubleshooting a failed Spark job that is not part of an upgrade.
-  Limitation: This skill does not support data/result validation currently.
 
 license: Apache-2.0
 metadata:
-  version: v3
+  version: v4
   publisher: google
 ---
 
 ## Scope gate
 
+Supported job types:
+
 -   **PySpark**: Cluster job field `pysparkJob`, Serverless batch field
-    `pysparkBatch`. Status: **Supported**. Analysis reference:
+    `pysparkBatch`. Analysis reference:
     [pyspark_analysis.md](references/pyspark_analysis.md).
 -   **Scala/Java**: Cluster job field `sparkJob`, Serverless batch field
-    `sparkBatch`. Status: **Supported**. Analysis references:
+    `sparkBatch`. Analysis references:
     [scala_analysis.md](references/scala_analysis.md) for Scala sources and
     [java_analysis.md](references/java_analysis.md) for Java sources (both for a
     project with both), plus
@@ -32,20 +33,17 @@ metadata:
     Scala/Java job uses for its jars, Java runtime, dependencies, packaging, and
     build checks.
 -   **Spark SQL**: Cluster job field `sparkSqlJob`, Serverless batch field
-    `sparkSqlBatch`. Status: Not yet supported.
--   **SparkR**: Cluster job field `sparkRJob`, Serverless batch field
-    `sparkRBatch`. Status: Not yet supported.
--   **PySpark notebook**: Cluster job field —, Serverless batch field
-    `pysparkNotebookBatch`. Status: Not yet supported.
+    `sparkSqlBatch`. Analysis reference:
+    [spark_sql_analysis.md](references/spark_sql_analysis.md).
 
-If the workload's job type isn't **Supported**, stop: tell the user which job
-types are currently supported, and don't change code, create clusters, or submit
-jobs. Non-Spark jobs (e.g. `hiveJob`, `pigJob`) are out of scope.
+If the workload's job type isn't listed above, stop: tell the user which job
+types are supported, and don't change code, create clusters, or submit jobs.
+Non-Spark jobs (e.g. `hiveJob`, `pigJob`) are out of scope.
 
 Everything else in this skill applies to every supported job type. Checks that
 depend on the job type live in its analysis references and in the parts of the
 other references labeled with the job type (e.g. "For PySpark", "For
-Scala/Java").
+Scala/Java", "For Spark SQL").
 
 ## Terminology
 
@@ -58,26 +56,36 @@ Scala/Java").
 -   **Serverless**: A Managed Spark Serverless batch. Its version is a **runtime
     version**, `<major>.<minor>` only (e.g. `2.2`): every batch runs the newest
     sub-minor of its runtime, which can't be pinned.
--   **Job type**: The kind of Spark workload (e.g. PySpark, Scala/Java), read
-    from the job or batch's type-specific field. See the scope gate.
+-   **Job type**: The kind of Spark workload (e.g. PySpark, Scala/Java, Spark
+    SQL), read from the job or batch's type-specific field. See the scope gate.
 -   **Track**: The `<major>.<minor>` part of a version. The same track can run a
     different Spark version on clusters and on Serverless.
 -   **`<skill_dir>`**: The directory that contains this SKILL.md. Script paths
     below are relative to it.
 -   **`<app_id>`**: The sanitized job name used in temporary paths: the job's
     main code file name without its extension (the main `.py` file for PySpark;
-    for Scala/Java, the main JAR name, or the main class's simple name),
-    lowercased, with every character other than `a-z`, `0-9`, `_`, and `-`
-    replaced by `_` (e.g. `daily_orders` for `daily_orders.py`,
-    `order-metrics-app` for `order-metrics-app.jar`).
+    for Scala/Java, the main JAR name, or the main class's simple name; for
+    Spark SQL, the `.sql` script name, or the Job/Batch ID when queries are
+    inline), lowercased, with every character other than `a-z`, `0-9`, `_`, and
+    `-` replaced by `_` (e.g. `daily_orders` for `daily_orders.py`,
+    `order-metrics-app` for `order-metrics-app.jar`, `monthly_rollup` for
+    `monthly_rollup.sql`).
 -   **`<target_path>`**: The Target GCS path, `gs://<TARGET_BUCKET>/<prefix>`.
     It receives the final code and report; temporary verification artifacts are
     staged under it.
 -   **Build checks**: Local checks that the code and its dependencies build
     against the target versions (language runtime, Spark, Scala). The job type's
     references define them (see the scope gate).
--   **Verification run**: The optional Step 2 job or batch on GCP. It shows that
-    the job runs; it does not validate output data.
+-   **Verification run**: The optional Step 2 job or batch on GCP. A standard
+    verification run shows that the upgraded job runs (using existing test
+    inputs, or event-log-calibrated synthetic inputs via
+    [synthetic_data_generation.md](references/synthetic_data_generation.md)).
+    When pre- and post-upgrade output parity validation is requested, Step 2
+    generates event-log-calibrated synthetic inputs
+    ([synthetic_data_generation.md](references/synthetic_data_generation.md)),
+    runs Pre-Upgrade (Baseline Twin) and Post-Upgrade (Target Twin) on that
+    identical synthetic dataset, and certifies output parity
+    ([upgrade_validation.md](references/upgrade_validation.md)).
 
 ## Rules
 
@@ -107,14 +115,20 @@ Scala/Java").
     location, ask for another Target GCS path first.
 4.  **Isolate verification output.** A verification run must never write to
     production destinations. Send every output to
-    `<target_path>/test-output_<app_id>_temp/`: pass that path through job
-    arguments or Spark properties when the job accepts them; otherwise submit a
-    temporary copy of the job's code whose output paths are redirected, named
-    `<name>_<app_id>_temp` (for PySpark, `<script>_<app_id>_temp.py`; for
-    Scala/Java, `<jar_name>_<app_id>_temp.jar` compiled from a temporary copy
-    whose output paths are redirected). For an output that isn't a storage path
-    (e.g. a BigQuery or Hive table), ask the user for a test destination. Never
-    put temporary paths into the working copy, so the final code keeps its
+    `<target_path>/test-output_<app_id>_temp/` (or, during pre/post upgrade
+    validation, send synthetic inputs to
+    `<target_path>/synth-input_<app_id>_temp/` and twin outputs to
+    `<target_path>/out-source_<app_id>_temp/` and
+    `<target_path>/out-target_<app_id>_temp/`, with optional `_<run_id>` before
+    `_temp`): pass those paths via job arguments, script/query variables, or
+    Spark properties when accepted; otherwise submit a non-invasive I/O shim
+    (`<script>_io_shim_<app_id>_temp.py`) or a temporary copy of the code with
+    redirected paths, named `<name>_<app_id>_temp` (for PySpark,
+    `<script>_<app_id>_temp.py`; for Scala/Java, `<jar_name>_<app_id>_temp.jar`
+    built from a redirected copy; for Spark SQL, `<script>_<app_id>_temp.sql`).
+    For non-storage outputs (e.g. BigQuery or Hive tables), ask for a test
+    destination or redirect to isolated Parquet sinks during parity validation.
+    Never put temporary paths into the working copy, so the final code keeps its
     production paths.
 5.  **Approvals.** There are two checkpoints: applying code changes (before Step
     1.6) and running a verification job/batch, which costs money (Step 2.1). A
@@ -139,10 +153,11 @@ Scala/Java").
     gates or rule 4, and an analysis-only request never turns into code changes
     or a verification run.
 6.  **Temporary names.** Name every temporary file or directory you create,
-    locally or in GCS, `<name>_<app_id>_temp` (files inside such a directory
-    need no extra suffix), so that concurrent upgrades don't collide. Temporary
-    GCP resources use `upg-verify-<unique-id>` instead, because cluster names
-    and batch IDs allow only lowercase letters, digits, and hyphens.
+    locally or in GCS, `<name>_<app_id>_temp` (or
+    `<name>_<app_id>_<run_id>_temp` for per-run isolation; files inside need no
+    extra suffix) so concurrent upgrades don't collide. Temporary GCP resources
+    use `upg-verify-<unique-id>`, since cluster names and batch IDs allow only
+    lowercase letters, digits, and hyphens.
 7.  **One token per flag.** Write each long option that takes a value as a
     single `--flag=value` token (e.g. `--version=2.2`): some command wrappers,
     including test harnesses, treat a standalone `--version` token as a request
@@ -187,6 +202,19 @@ Scala/Java").
     When the source batch used one, ask for an image rebuilt for the target
     runtime; when no Batch ID is provided, ask for the Custom container image
     (noting `NO` is acceptable if using the standard runtime environment).
+-   **Spark event log**: Cluster: Local file/directory or `gs://…` path
+    (`.jsonl`, `.txt`, `.gz`, or `.zstd`). Serverless: Same. Needed before: Step
+    2 when synthetic input data generation or pre- and post-upgrade output
+    parity validation is requested. If not provided: Take `spark.eventLog.dir`
+    from the source job/batch if accessible; otherwise, stop before Step 2 and
+    ask for the Spark event log—never fabricate schemas or cardinalities without
+    one. Not required for a standard Step 2 verification run.
+-   **Synthetic data scale**: Cluster: Optional target size preset (`1mb`,
+    `10mb`, `100mb`, `1gb`, `10gb`, `100gb`, `1tb`) or numeric row multiplier
+    (default `1.0`). Serverless: Same. Needed before: Step 2 when synthetic data
+    generation or pre- and post-upgrade output parity validation is requested.
+    If not provided: Use `--scale=1.0` unless the user requests a target size
+    preset.
 -   **Approval preference**: Cluster: Optional (automatically approve all steps
     vs. confirm at each checkpoint). Serverless: Same. Needed before: Step 1.6.
     If not provided: Follow rule 5.
@@ -200,11 +228,15 @@ Scala/Java").
 > `gcloud auth application-default login`. If an account is active but a call
 > returns `403`, diagnose missing IAM roles instead.
 
-The scripts in `<skill_dir>/scripts/` (`resolve_version.py` and
-`fetch_migration_notes.py`) use only the Python standard library. Run them with
+The scripts in `<skill_dir>/scripts/` (`resolve_version.py`,
+`fetch_migration_notes.py`, `synthesize_from_event_log.py`, and
+`certify_upgrade_parity.py`) use only the Python standard library. Run them with
 `uv run`; if `uv` isn't installed, use `python3` instead. Don't read their
 source: the commands in this skill show how to call them, and `--help` lists
-their options.
+their options. For event-log-driven synthetic data generation, follow
+[synthetic_data_generation.md](references/synthetic_data_generation.md); for
+pre- and post-upgrade output parity validation (using event-log-driven synthetic
+data), follow [upgrade_validation.md](references/upgrade_validation.md).
 
 ### Step 1: Analyze & Upgrade (mandatory)
 
@@ -220,9 +252,9 @@ their options.
         audit logs are gone, ask for the source code location and source
         version.
     -   Without one: infer the job type from the file extension or path (e.g.
-        `.py` means PySpark; `.scala`, `.java`, or `.jar` means Scala/Java);
-        note that a Job/Batch ID is never required for static code analysis and
-        upgrade.
+        `.py` means PySpark; `.scala`, `.java`, or `.jar` means Scala/Java;
+        `.sql` or `.ql` means Spark SQL); note that a Job/Batch ID is never
+        required for static code analysis and upgrade.
     -   If it's unclear whether the workload runs on a cluster or on Serverless,
         ask: the same version number can mean a different Spark version on each.
     -   Apply the scope gate.
@@ -273,8 +305,11 @@ their options.
         auxiliary file the job references (for PySpark: `pythonFileUris`,
         `fileUris`, and `archiveUris`; for Scala/Java: `mainJarFileUri`,
         `jarFileUris`, `fileUris`, and `archiveUris`, or source files and build
-        manifests if inspecting/rebuilding source) into `src_<app_id>_temp/`
-        with `gcloud storage cp -r`, and carry `fileUris` forward to Step 2.
+        manifests if inspecting/rebuilding source; for Spark SQL:
+        `queryFileUri`—or save inline `queryList.queries` to
+        `src_<app_id>_temp/<app_id>.sql`—and `jarFileUris`) into
+        `src_<app_id>_temp/` with `gcloud storage cp -r`, and carry `fileUris`
+        forward to Step 2.
     -   **Git URL:** clone into `<repo_name>_<app_id>_temp`, check out the
         requested branch, tag, or commit, then create the working branch:
 
@@ -327,7 +362,9 @@ their options.
     -   Run the job type's build checks (for PySpark,
         [pyspark_analysis.md](references/pyspark_analysis.md#4-build-checks-against-the-target-version);
         for Scala/Java,
-        [jvm_build_reference.md](references/jvm_build_reference.md#5-build-checks-against-the-target-version))
+        [jvm_build_reference.md](references/jvm_build_reference.md#5-build-checks-against-the-target-version);
+        for Spark SQL,
+        [spark_sql_analysis.md](references/spark_sql_analysis.md#4-build-checks-against-the-target-version))
         on the original code; each failure is a finding.
     -   Note the job's output paths: Step 2 redirects them (rule 4).
     -   Present the assessment: version and component deltas, findings with
@@ -355,16 +392,34 @@ Step 1.6, or asked to automatically approve the full workflow (rule 5).
     input-validation reference defines for them. Without a Job/Batch ID there is
     no source configuration to copy, so also ask for the job's entry point (main
     file or main class), arguments, Spark properties, dependencies, and
-    (clusters) machine types and worker count. Never create a cluster or submit
-    a job/batch until this gate passes. Then get checkpoint 2 (rule 5): present
-    the full verification configuration, resources included, and let the user
-    confirm it or change it (V1 in the verification reference).
-2.  **Run** the verification as described in
-    [cluster_verifications.md](references/cluster_verifications.md) or
-    [serverless_verifications.md](references/serverless_verifications.md).
-3.  **Debug.** If the run fails, read the driver output as the verification
-    reference describes, and look for class-loading or linkage errors (e.g.
-    `ClassNotFoundException`, `NoSuchMethodError`, `NoClassDefFoundError`,
+    (clusters) machine types and worker count. When the user requests synthetic
+    input data generation or pre- and post-upgrade output parity validation, a
+    readable **Spark event log** from the workload is mandatory; if none is
+    supplied or discoverable from `spark.eventLog.dir` (or if
+    `synthesize_from_event_log.py` exits `2`), stop and ask for the Spark event
+    log path or `gs://` URI without guessing schemas. Never create a cluster or
+    submit a job/batch until this gate passes. Then get checkpoint 2 (rule 5):
+    present the full verification configuration, resources included, and let the
+    user confirm it or change it (V1 in the verification reference).
+2.  **Run** the verification:
+    -   Standard verification run: follow
+        [cluster_verifications.md](references/cluster_verifications.md) or
+        [serverless_verifications.md](references/serverless_verifications.md).
+    -   Synthetic input data generation: follow
+        [synthetic_data_generation.md](references/synthetic_data_generation.md)
+        to extract telemetry (`synthesize_from_event_log.py`), generate isolated
+        synthetic inputs at the requested scale (`1mb`–`1tb` or `--scale`), and
+        run the upgraded workload against them.
+    -   Pre- and post-upgrade output parity validation: follow
+        [upgrade_validation.md](references/upgrade_validation.md) to generate
+        isolated synthetic inputs from the Spark event log
+        ([synthetic_data_generation.md](references/synthetic_data_generation.md)),
+        run Pre-Upgrade (Baseline Twin) and Post-Upgrade (Target Twin) on that
+        identical synthetic dataset, and certify `G0.1`–`G0.4` and `C1`–`C10`
+        parity (`certify_upgrade_parity.py`).
+3.  **Debug.** If the run or parity certification fails, read the driver output
+    or certification scorecard, and look for class-loading or linkage errors
+    (e.g. `ClassNotFoundException`, `NoSuchMethodError`, `NoClassDefFoundError`,
     `IncompatibleClassChangeError`), Java version errors
     (`UnsupportedClassVersionError`, `InaccessibleObjectException`,
     `Unrecognized VM option`), duplicate data sources
@@ -372,9 +427,11 @@ Step 1.6, or asked to automatically approve the full workflow (rule 5).
     `AnalysisException`, `SparkArithmeticException`,
     `SparkNumberFormatException`, `SparkDateTimeException`), serialization
     errors, import or dependency errors (for PySpark, `ImportError` or
-    `ModuleNotFoundError`), and GPU driver or RAPIDS errors. Fix the code,
-    re-run the build checks, and retry with a new job/batch ID: at most 3
-    retries.
+    `ModuleNotFoundError`), GPU driver or RAPIDS errors, and output parity
+    regressions (`C1` schema/decimal/nullability drift, `C4`/`C5` ANSI cast or
+    datetime `NULL`/`NaN` divergence, `C6` sort order, `C9` native fallback).
+    Fix the code, re-run the build checks, and retry with a new job/batch ID: at
+    most 3 retries.
 4.  **Clean up** as the verification reference describes.
 
 ### Step 3: Handover (mandatory)
@@ -396,7 +453,10 @@ Step 1.6, or asked to automatically approve the full workflow (rule 5).
         index), and any guide reported as not checked;
     -   build-check results, with "not run" and the reason for any check that
         couldn't run;
-    -   verification results, or "not run";
+    -   verification results, or "not run" (including synthetic dataset
+        `manifest.json` sizes when synthetic data generation ran, and the
+        `G0.1`–`G0.4` / `C1`–`C10` parity certification scorecard when pre/post
+        validation ran);
     -   the recommended production configuration (pinned image version or
         runtime, properties, and cluster-level changes such as Conda channels,
         removed initialization actions, or a rebuilt custom image) and
@@ -408,10 +468,12 @@ Step 1.6, or asked to automatically approve the full workflow (rule 5).
     build definition in their original layout plus, when the build checks
     passed, the rebuilt jar under its clean release name rather than
     `<jar_name>_<app_id>_temp.jar`—see
-    [jvm_build_reference.md](references/jvm_build_reference.md#6-verification-and-handover))
-    and the report. Delete `migration_notes_<app_id>_temp/` once the report is
-    written. Keep the local working copy (`src_<app_id>_temp/` or local files)
-    and the local report
+    [jvm_build_reference.md](references/jvm_build_reference.md#6-verification-and-handover);
+    for Spark SQL, the upgraded `.sql` script and any rebuilt custom UDF/SerDe
+    jars in their original layout) and the report. Delete
+    `migration_notes_<app_id>_temp/` once the report is written. Keep the local
+    working copy (`src_<app_id>_temp/` or local files), `synth_<app_id>_temp/`
+    (if created), and the local report
     (`<app_id>_<source_version>_<target_version>_spark_upgrade_report.md`) in
     the local workspace after uploading—do not delete them unless the user asks.
     For an analysis-only request, upload only the report. For a Git source, also
@@ -426,9 +488,10 @@ Step 1.6, or asked to automatically approve the full workflow (rule 5).
     compatibility only, and the target build checks pass (or are reported as
     "not run" with the reason).
 -   [ ] **Verification** (if Step 2 ran): the job/batch ran on the target
-    version (clusters: the pinned full image version) with outputs isolated
-    under the Target GCS path, the temporary cluster was deleted, and no
-    verification batch is still running.
+    version (clusters: the pinned full image version) with inputs/outputs
+    isolated under the Target GCS path, pre/post parity certification passed
+    (`CERTIFIED`) if data validation was requested, every temporary cluster was
+    deleted, and no verification batch is still running.
 -   [ ] **Handover:** the diff confirms that production paths are untouched, and
     the report (plus the final code, unless analysis-only) is in the Target GCS
     path.
