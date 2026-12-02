@@ -6,22 +6,26 @@ metadata:
   publisher: google
 description: >-
   Sets up a local Python virtual environment (.venv) and Jupyter kernel for
-  Google Cloud Managed MLflow notebooks. For a fresh folder, generates a Spark
-  Connect notebook that logs to a user-supplied Managed MLflow tracking URI and
-  registry URI through the google-cloud-managed-mlflow plugin; for a folder
-  that already has an MLflow notebook, sets up the environment for that
-  notebook without generating a new one. Use when creating, scaffolding, or
-  running a Managed MLflow notebook, when setting up or fixing its .venv or
-  kernel, or when %pip fails with "No module named pip". Do NOT use for
-  open-source MLflow servers, Databricks MLflow, or MLflow server-side
-  implementation changes.
+  Google Cloud Managed MLflow notebooks. For a fresh folder, constructs Managed
+  MLflow tracking and registry URIs from user-supplied project, location,
+  namespace, and registry values and scaffolds a local Python notebook (basic),
+  a minimal Managed Spark Connect notebook (spark-connect), or an end-to-end
+  Spark XGBoost starter (spark-xgboost-demo) through the
+  google-cloud-managed-mlflow plugin; for a folder that already has an MLflow
+  notebook, sets up the environment for that notebook without generating a new
+  one. Use when creating, scaffolding, or running a Managed MLflow notebook,
+  when setting up or fixing its .venv or kernel, or when %pip fails with "No
+  module named pip". Do NOT use for open-source MLflow servers, Databricks
+  MLflow, or MLflow server-side implementation changes.
 ---
 
 # Managed MLflow Notebook
 
 Build a working local notebook environment for Google Cloud Managed MLflow and,
-for fresh folders, generate a Spark Connect notebook wired to the user's own
-tracking and registry URIs. Bundled scripts perform the deterministic steps:
+for fresh folders, scaffold a notebook whose tracking and registry URIs are
+constructed from the user's project, location, namespace, and registry, tailored
+to the user's workload (local Python/ML, custom Managed Spark Connect, or a
+Spark XGBoost starter). Bundled scripts perform the deterministic steps:
 
 -   [scripts/inspect_folder.py](scripts/inspect_folder.py): inspects
     `<PROJECT_DIR>` to pick the workflow mode and reports each notebook's
@@ -30,8 +34,9 @@ tracking and registry URIs. Bundled scripts perform the deterministic steps:
     `pip`, `ipykernel`, `google-cloud-managed-mlflow`, and extra packages, and
     registers a Jupyter kernel.
 -   [scripts/new_notebook.py](scripts/new_notebook.py): generates a valid
-    `nbformat` 4 `.ipynb` notebook (install cell, config cell with the URIs,
-    MLflow setup cell, and Managed Spark Connect workload cells).
+    `nbformat` 4 `.ipynb` scaffold (`basic`, `spark-connect`, or
+    `spark-xgboost-demo`) with the install cell, config cell with constructed
+    URIs, MLflow setup cell, and optional Managed Spark Connect cells.
 
 Set `SKILL_DIR` to the directory containing this `SKILL.md` (the installed
 `managed-mlflow-notebook` skill directory, not the user's project directory).
@@ -65,10 +70,11 @@ The user's notebook is the source of truth. Make it run; do NOT rewrite it.
 
 -   **MUST NOT generate a new notebook** unless the user asks for one. You may
     offer one at the end, then stop.
--   **MUST NOT ask for the tracking URI or registry URI.** The notebook already
-    carries its own MLflow configuration; asking again invites a second,
-    conflicting `set_tracking_uri`. Only ask about URIs if `sets_tracking_uri` /
-    `sets_registry_uri` is `false` *and* the user asks for help wiring MLflow.
+-   **MUST NOT ask for the MLflow project, location, namespace, registry, or
+    URIs.** The notebook already carries its own MLflow configuration; asking
+    again invites a second, conflicting `set_tracking_uri`. Only ask for them if
+    `sets_tracking_uri` / `sets_registry_uri` is `false` *and* the user asks for
+    help wiring MLflow.
 -   **MUST NOT edit the notebook** unless the user asks. If something needs to
     change (for example `installs_managed_mlflow_plugin` is `false`, or a
     package in `imported_packages_not_in_pip_cells` is missing from its `%pip`
@@ -111,38 +117,70 @@ Steps:
 
 ## Mode B: Fresh folder
 
-### Step 1: Ask for the URIs and the Spark region
+### Step 1: Pick the template and ask for Managed MLflow details
 
-> [!IMPORTANT] You MUST ask the user for both URIs before generating any code.
-> Do NOT invent URIs, reuse URIs from examples or other notebooks, or derive one
-> from the other: tracking (a namespace) and registry (a registry) are separate
-> resources and can live in different projects or locations.
+First, choose the `new_notebook.py --template` that matches the user's prompt:
 
-If the user does not have the full URIs yet, ask for `<PROJECT_ID>`,
-`<LOCATION>`, `<NAMESPACE_ID>`, and `<REGISTRY_ID>`, construct the URIs using
-the format below, and confirm them with the user:
+-   **`basic` (non-Spark workloads)**: pick automatically whenever the user's
+    prompt does not need Spark — for example scikit-learn, PyTorch, TensorFlow,
+    LightGBM, single-node XGBoost, local pandas/BigQuery, model
+    evaluation/inference, or general MLflow experiment tracking. Do NOT ask for
+    a Spark region and do NOT install `google-cloud-spark-connect` or `xgboost`
+    unless the user's workload needs them.
+-   **`spark-connect` (custom Spark workloads)**: pick when the user wants Spark
+    / PySpark / Managed Spark Connect with their own flow, dataset, model, or
+    purpose (for example reading BigQuery/GCS/Iceberg tables, feature
+    engineering, Spark MLlib, batch scoring, hyperparameter tuning, or custom
+    training). This generates only the Managed Spark Connect session cell and
+    termination cell (without hardcoded XGBoost or synthetic data) so you can
+    insert the user's exact workflow cleanly in Step 4.
+-   **`spark-xgboost-demo` (end-to-end Spark starter)**: pick when the user asks
+    for a generic Managed MLflow + Spark starter/demo notebook without a
+    specific dataset or model, or explicitly asks for a distributed
+    `SparkXGBClassifier` example.
+
+> [!IMPORTANT] You MUST ask the user for the Managed MLflow **project**,
+> **location**, **namespace**, and **registry** before generating any code. Do
+> NOT invent values, reuse values from examples or other notebooks, or copy the
+> namespace ID into the registry ID: tracking (a namespace) and registry (a
+> registry) are separate resources and can also live in different projects or
+> locations.
+
+Ask the user for:
+
+-   **Project ID** (`<PROJECT_ID>`)
+-   **Location** (`<LOCATION>`, for example `us-central1`)
+-   **Namespace ID** (`<NAMESPACE_ID>`)
+-   **Registry ID** (`<REGISTRY_ID>`)
+
+Construct the tracking and registry URIs from those inputs using the format
+below (and let `new_notebook.py` build and validate them):
 
 ```text
-Tracking URI: https://<ENDPOINT>/<API_VERSION>/projects/<PROJECT_ID>/locations/<LOCATION>/namespaces/<NAMESPACE_ID>
-Registry URI: https://<ENDPOINT>/<API_VERSION>/projects/<PROJECT_ID>/locations/<LOCATION>/registries/<REGISTRY_ID>
+Tracking URI: https://mlflow.googleapis.com/v1alpha/projects/<PROJECT_ID>/locations/<LOCATION>/namespaces/<NAMESPACE_ID>
+Registry URI: https://mlflow.googleapis.com/v1alpha/projects/<PROJECT_ID>/locations/<LOCATION>/registries/<REGISTRY_ID>
 ```
 
-`<ENDPOINT>` is the Managed MLflow API host (for example
-`mlflow.googleapis.com`), and `<API_VERSION>` matches what that endpoint serves
-(for example `v1alpha`).
+If the registry lives in a different project or location than the namespace,
+pass `--registry-project` and/or `--registry-location`. If the user specifies a
+different API host or API version, pass `--endpoint` and/or `--api-version`. If
+the user already provides full tracking and registry URIs directly, pass them
+via `--tracking-uri` and `--registry-uri` without asking for the individual
+fields again.
 
-In the same message, ask for the **Spark region** for the Managed Spark Connect
+**Only when using a Spark template (`spark-connect` or `spark-xgboost-demo`)**,
+ask in the same message for the **Spark region** for the Managed Spark Connect
 session (for example `us-central1`) and whether Spark should run in a different
-project than the tracking URI's project. The Spark region is independent of the
-MLflow location, so MUST NOT copy one into the other.
+project than `<PROJECT_ID>`. The Spark region is independent of the MLflow
+location, so MUST NOT copy one into the other.
 
-Do NOT ask about the Spark runtime version: default to **runtime 4.0** (Apache
-Spark 4.2, Python 3.13) on the `default` subnetwork unless the user states they
-are not using runtime 4.0. Only then switch to their runtime (for example `3.0`
-with Python `3.12`) in Steps 2 and 3. If the user specifies a custom subnetwork,
-pass it via `--subnetwork`.
+For Spark templates, do NOT ask about the Spark runtime version: default to
+**runtime 4.0** (Apache Spark 4.2, Python 3.13) on the `default` subnetwork
+unless the user states they are not using runtime 4.0. Only then switch to their
+runtime (for example `3.0` with Python `3.12`) in Steps 2 and 3. If the user
+specifies a custom subnetwork, pass it via `--subnetwork`.
 
-Key runtime 4.0 rules (see the
+Key runtime 4.0 rules for Spark templates (see the
 [Managed Service for Apache Spark runtime 4.0 documentation](https://docs.cloud.google.com/managed-spark/docs/concepts/versions/spark-runtime-4.0)):
 
 -   **Subnetwork is mandatory**: every runtime 4.0 session requires an IPv4-only
@@ -161,12 +199,27 @@ Key runtime 4.0 rules (see the
     catalog; the `bigquery` catalog and `spark.read.format("bigquery")` remain
     available.
 -   **Pre-installed libraries**: runtime 4.0 includes `xgboost` 3.4 and
-    `mlflow`, matching the generated install cell.
+    `mlflow`, matching `spark-xgboost-demo`.
 
-**Pass/fail check:** `new_notebook.py` validates both URIs and exits non-zero if
-either URI does not match the Managed MLflow resource path format.
+**Pass/fail check:** `new_notebook.py` constructs and validates both URIs and
+exits non-zero if any resource identifier or constructed URI does not match the
+Managed MLflow resource path format.
 
 ### Step 2: Build the .venv and register the kernel
+
+Install only the packages needed for the chosen template and the user's
+workload:
+
+-   For **`basic`**: pass only the user's workload packages after `--` (for
+    example `scikit-learn` or `torch`), or omit `--` if no extra packages are
+    needed.
+-   For **`spark-connect`**: pass
+    `"google-cloud-spark-connect[interactive,client]~=2.2" "pandas<3"` plus any
+    extra packages the user's Spark workload needs (add `"xgboost>=3.4.0"` only
+    when the workload uses XGBoost).
+-   For **`spark-xgboost-demo`**: pass
+    `"google-cloud-spark-connect[interactive,client]~=2.2" "xgboost>=3.4.0"
+    "pandas<3"` plus any extra packages.
 
 ```bash
 "$SKILL_DIR/scripts/setup_venv.sh" \
@@ -174,23 +227,31 @@ either URI does not match the Managed MLflow resource path format.
   --python 3.13 \
   --kernel-name <KERNEL_NAME> \
   --display-name "Python 3.13 (<KERNEL_NAME>)" \
-  -- "google-cloud-spark-connect[interactive,client]~=2.2" "xgboost>=3.4.0" "pandas<3" <EXTRA_PACKAGES...>
+  -- <TEMPLATE_AND_WORKLOAD_PACKAGES...>
 ```
 
-Use `--python 3.12` (and the matching display name) only when targeting runtime
-`3.0`. `[client]` installs the JVM-free `pyspark-client`; MUST NOT install
-`pyspark` or `dataproc-spark-connect` into the same `.venv`, because they write
-to the same `pyspark` namespace and overwrite one another.
+Use `--python 3.12` (and the matching display name) only when targeting Spark
+runtime `3.0` (or when the user asks for another Python version on `basic`). For
+Spark templates, `[client]` installs the JVM-free `pyspark-client`; MUST NOT
+install `pyspark` or `dataproc-spark-connect` into the same `.venv`, because
+they write to the same `pyspark` namespace and overwrite one another.
 
-### Step 3: Generate the Spark Connect notebook
+### Step 3: Generate the notebook scaffold
 
 ```bash
 python3 "$SKILL_DIR/scripts/new_notebook.py" \
   --output <PROJECT_DIR>/<NOTEBOOK_NAME>.ipynb \
-  --tracking-uri "<TRACKING_URI>" \
-  --registry-uri "<REGISTRY_URI>" \
+  --template <basic|spark-connect|spark-xgboost-demo> \
+  --project <PROJECT_ID> \
+  --location <LOCATION> \
+  --namespace <NAMESPACE_ID> \
+  --registry <REGISTRY_ID> \
   --experiment-name <EXPERIMENT_NAME> \
-  --spark-region <SPARK_REGION> \
+  [--spark-region <SPARK_REGION>] \
+  [--registry-project <REGISTRY_PROJECT_ID>] \
+  [--registry-location <REGISTRY_LOCATION>] \
+  [--endpoint <ENDPOINT>] \
+  [--api-version <API_VERSION>] \
   [--spark-project <SPARK_PROJECT_ID>] \
   --kernel-name <KERNEL_NAME> \
   --display-name "Python 3.13 (<KERNEL_NAME>)" \
@@ -198,37 +259,44 @@ python3 "$SKILL_DIR/scripts/new_notebook.py" \
   [--packages <EXTRA_PACKAGES...>]
 ```
 
-Defaults are `--runtime-version 4.0`, `--python-version 3.13`,
+Defaults are `--template spark-connect`, `--endpoint mlflow.googleapis.com`,
+`--api-version v1alpha`, `--runtime-version 4.0`, `--python-version 3.13`,
 `--subnetwork default`, and a `--session-id` derived from `--experiment-name`.
-If the user is not using runtime 4.0, pass
+Omit `--spark-region` for `--template basic`; pass `--spark-region` for
+`spark-connect` and `spark-xgboost-demo`. You can also pass `--tracking-uri`
+and/or `--registry-uri` directly if the user already provided full URIs. For
+Spark templates not using runtime 4.0, pass
 `--runtime-version <RUNTIME> --python-version <MATCHING_PYTHON>` (for example
 `3.0` and `3.12`); the subnetwork line is omitted unless `--subnetwork` is
 passed. The script exits non-zero on a runtime/Python mismatch, runtime 4.0
 without a subnetwork, or an invalid session ID.
 
 Pass the same `--kernel-name` as Step 2. The script refuses to overwrite an
-existing file unless `--force` is passed. Use `--template basic` only when the
-user explicitly asks for a notebook without Spark.
+existing file unless `--force` is passed.
 
 Generated notebook structure:
 
 1.  Markdown title and prerequisites.
-2.  **Install cell**: `%pip install google-cloud-managed-mlflow` first, then
-    `%pip install -q -U 'google-cloud-spark-connect[interactive,client]~=2.2'
-    'xgboost>=3.4.0' 'pandas<3' ...`. Keep this as the first code cell so all
-    later imports resolve on a fresh kernel.
-3.  **Config cell**: `TRACKING_URI`, `REGISTRY_URI`, `EXPERIMENT_NAME`,
-    `REGISTERED_MODEL_NAME`, Spark project/region/session ID, and cluster
-    sizing.
+2.  **Install cell**: `%pip install google-cloud-managed-mlflow` first, then any
+    template and `--packages` dependencies. Keep this as the first code cell so
+    all later imports resolve on a fresh kernel.
+3.  **Config cell**: `TRACKING_URI`, `REGISTRY_URI`, `PROJECT_ID`,
+    `MLFLOW_LOCATION`, `EXPERIMENT_NAME` (plus `REGISTERED_MODEL_NAME` and Spark
+    project/region/session ID for Spark templates, and cluster/synthetic sizing
+    variables for `spark-xgboost-demo`).
 4.  **MLflow setup cell**: `import google_cloud_managed_mlflow` (fails fast if
     Cell 1 has not run), `set_tracking_uri(TRACKING_URI)`,
     `set_registry_uri(REGISTRY_URI)`, `MlflowClient()`, `set_experiment`.
-5.  **Spark Connect cells**: a Managed Spark Connect session
-    (`ManagedSparkSession` from `google-cloud-spark-connect`) with barrier-mode
-    settings, distributed `SparkXGBClassifier` training, booster logged with
-    `mlflow.xgboost.log_model`, registration with an `@champion` alias, local
-    and `@pandas_udf` inference from the registry, and session termination. With
-    default settings, the session cell configures:
+5.  **Spark Connect cells (Spark templates only)**:
+
+    -   `spark-connect`: a clean `ManagedSparkSession` cell (runtime `4.0` +
+        `subnetwork_uri = "default"`) followed by a `spark.stop(terminate=True)`
+        cell so you can insert the user's custom Spark workflow in between.
+    -   `spark-xgboost-demo`: barrier-mode `ManagedSparkSession`, synthetic
+        data, distributed `SparkXGBClassifier` training, booster logged with
+        `mlflow.xgboost.log_model`, registration with an `@champion` alias,
+        local and `@pandas_udf` inference from the registry, and
+        `spark.stop(terminate=True)`.
 
     ```python
     from google.cloud.dataproc_v1 import Session
@@ -237,7 +305,6 @@ Generated notebook structure:
     session_config = Session()
     session_config.runtime_config.version = "4.0"
     session_config.environment_config.execution_config.subnetwork_uri = "default"
-    props = session_config.runtime_config.properties
     ...
     spark = (
         ManagedSparkSession.builder
@@ -250,30 +317,47 @@ Generated notebook structure:
     )
     ```
 
-### Step 4: Customize the workload (when asked)
+### Step 4: Implement or customize the workload
 
-Replace the synthetic data cell with the user's dataset (for example a BigQuery
-table read via `spark.read.format("bigquery")`) or adjust the model. Follow
-these rules whenever editing MLflow or Spark cells:
+For `basic`, append the user's requested training, evaluation, inference, or
+tracking cells after the MLflow setup cell. For `spark-connect`, insert the
+user's Spark data-loading (for example `spark.read.format("bigquery")`), feature
+engineering, training, logging, registration, or scoring cells between the Spark
+session cell and the `spark.stop(terminate=True)` cell. For
+`spark-xgboost-demo`, customize the synthetic data or model cells when asked.
+
+Follow these rules whenever adding or editing MLflow or Spark cells:
 
 -   Reference the `TRACKING_URI` and `REGISTRY_URI` variables. MUST NOT paste
     URI literals into later cells or call `set_tracking_uri` /
     `set_registry_uri` a second time.
--   Keep `spark.dynamicAllocation.enabled=false` and
-    `spark.sql.adaptive.enabled=false` for `SparkXGBClassifier`: barrier mode
-    fails under dynamic allocation or AQE partition coalescing.
+-   When using `SparkXGBClassifier` on Spark Connect, set
+    `spark.dynamicAllocation.enabled=false` and
+    `spark.sql.adaptive.enabled=false` on
+    `session_config.runtime_config.properties` (barrier mode fails under dynamic
+    allocation or AQE partition coalescing). For other Spark workloads, keep
+    dynamic allocation and AQE at their defaults unless the workload needs
+    custom properties.
 -   Log Spark-trained XGBoost models with
     `mlflow.xgboost.log_model(xgb_model=model.get_booster(), ...)`, NOT
     `mlflow.spark.log_model` (the Spark flavor requires a local JVM Hadoop
     filesystem unavailable on Spark Connect clients).
+-   When logging scikit-learn tree-based models (`DecisionTree*`,
+    `RandomForest*`, `ExtraTrees*`, `GradientBoosting*`) with
+    `mlflow.sklearn.log_model(...)`, pass
+    `skops_trusted_types=["sklearn.tree._tree.Tree"]` (MLflow 3.x defaults to
+    `skops` serialization, which raises `UntrustedTypesFoundException` for
+    `sklearn.tree._tree.Tree` unless explicitly trusted; MLflow records
+    `skops_trusted_types` in `MLmodel` metadata so `mlflow.sklearn.load_model`
+    loads the model automatically).
 -   Create Spark sessions with `ManagedSparkSession` from
     `google.cloud.managed_spark_connect` (`google-cloud-spark-connect`), not
     `DataprocSparkSession`, and pass the `Session` proto via
     `.sessionConfig(...)`.
 -   Named sessions (`.sessionId(SPARK_SESSION_ID)`) reconnect on rerun and
     **ignore `session_config`**. To apply changed Spark properties, run
-    `spark.stop(terminate=True)` first or change `SPARK_SESSION_ID`. End the
-    notebook with `spark.stop(terminate=True)`; plain `spark.stop()` leaves a
+    `spark.stop(terminate=True)` first or change `SPARK_SESSION_ID`. End Spark
+    notebooks with `spark.stop(terminate=True)`; plain `spark.stop()` leaves a
     named session running until its idle TTL.
 -   To use extra PyPI packages inside a UDF on the remote session, prefer
     `%dpip install <PACKAGE>` (or `spark.addArtifacts("<PACKAGE>", pypi=True)`);
@@ -346,102 +430,14 @@ failures:
     Homebrew is already installed (`/opt/homebrew/bin/brew`,
     `/usr/local/bin/brew`, or on `PATH`). It never installs Homebrew silently.
 
-## macOS vs. Remote Linux Host (SSH / Cloud Workstation)
+## Platform Notes (macOS vs. Remote Linux & `libomp`)
 
-The skill runs on both macOS and Linux, but `.venv`, the Jupyter kernelspec, and
-Application Default Credentials (ADC) exist **only on the machine that created
-them**. Before Step 2, check `uname -s` (`Darwin` = macOS, `Linux` = Linux) and
-confirm where the user opens the notebook. If your shell runs on a remote Linux
-host while the user opens VS Code locally on macOS (or vice versa), tell the
-user and run setup on the machine that will execute the kernel.
-
-Platform differences:
-
--   **Install `uv`**:
-    -   Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh` (installs to
-        `~/.local/bin`)
-    -   macOS: `brew install uv` (or the `curl` installer)
--   **Jupyter kernelspec directory**:
-    -   Linux: `~/.local/share/jupyter/kernels/`
-    -   macOS: `~/Library/Jupyter/kernels/`
--   **Opening the notebook in VS Code**:
-    -   Remote Linux `.venv`: connect VS Code via **Remote-SSH** to that Linux
-        host; a local macOS VS Code window cannot see remote kernels.
-    -   macOS `.venv`: open in local VS Code on the Mac.
--   **ADC login**:
-    -   Headless / SSH Linux session without a local browser:
-        `gcloud auth application-default login --no-launch-browser`
-    -   macOS (or Linux desktop with a browser):
-        `gcloud auth application-default login`
--   **`python3` for generator scripts**:
-    -   Linux: system Python 3.11+
-    -   macOS: `/usr/bin/python3` is 3.9; both Python helper scripts support
-        Python 3.9+
--   **OpenMP for `xgboost`**:
-    -   Linux: bundled in the wheel
-    -   macOS: requires `libomp` (`brew install libomp`); see
-        [macOS: missing Homebrew / `libomp` for `xgboost`](#macos-missing-homebrew--libomp-for-xgboost)
-
-Cross-machine rules:
-
--   **MUST NOT copy or sync `.venv` across machines** (for example via a synced
-    cloud drive or `scp -r`): interpreter symlinks and binary wheels are
-    platform-specific. `setup_venv.sh` detects a non-runnable `.venv` and
-    prompts you to remove and recreate it in place.
--   **Kernels are per machine**: running `setup_venv.sh` on a remote Linux host
-    registers the kernel only there; if the user switches to local macOS, rerun
-    Step 2 on the Mac.
--   **ADC is per machine**: running `gcloud auth application-default login` on
-    macOS does not populate credentials on a remote Linux host, and SSH host
-    credentials do not provide Google Cloud ADC. A `DefaultCredentialsError` or
-    401/403 from the plugin or Spark Connect usually means ADC was configured on
-    the other machine.
--   **Subnetwork `default`**: runtime 4.0 requires an IPv4-only subnetwork in
-    `<SPARK_REGION>`. If session creation fails because `default` is missing, is
-    dual-stack/IPv6-only, or lacks Private Google Access, ask the user for an
-    IPv4-only subnetwork and regenerate with `--subnetwork` (this is a GCP
-    project network setting, not a macOS/Linux difference).
-
-## macOS: missing Homebrew / `libomp` for `xgboost`
-
-If `setup_venv.sh` fails on macOS because `xgboost` cannot load `libomp.dylib`
-and `brew` was not found, **ask the user before installing Homebrew** and offer
-two options:
-
-1.  **Install Homebrew + `libomp` (recommended, system-wide)**:
-
-    -   On Apple Silicon Macs where `/opt/homebrew` is already owned by `$USER`
-        (common on managed workstations where `/opt/homebrew/etc` contains
-        system-managed files that make Homebrew's `install.sh` prompt for
-        `sudo`), initialize Homebrew directly with `git` (no `sudo`) and install
-        `libomp`:
-
-        ```bash
-        git -C /opt/homebrew init -q && \
-          git -C /opt/homebrew config remote.origin.url https://github.com/Homebrew/brew && \
-          git -C /opt/homebrew config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*' && \
-          git -C /opt/homebrew config core.autocrlf false && \
-          git -C /opt/homebrew fetch --force origin && \
-          git -C /opt/homebrew fetch --force --tags origin && \
-          git -C /opt/homebrew remote set-head origin --auto && \
-          git -C /opt/homebrew reset --hard origin/HEAD && \
-          /opt/homebrew/bin/brew install libomp
-        ```
-
-        Remind the user they can add `eval "$(/opt/homebrew/bin/brew shellenv)"`
-        to `~/.zprofile` to put `brew` on `PATH`.
-    -   Otherwise, ask the user to install Homebrew (for example from
-        https://brew.sh) and run `brew install libomp`.
-2.  **Zero-install kernel fallback**: if the user does not want Homebrew and
-    `scikit-learn` is in `.venv` (`mlflow` pulls it in, and its macOS wheel
-    bundles `libomp.dylib`), add `"env": {"DYLD_LIBRARY_PATH":
-    "<PROJECT_DIR>/.venv/lib/python<PYTHON_VERSION>/site-packages/sklearn/.dylibs"}`
-    (for example `python3.13`) to the registered `kernel.json` (path printed by
-    `setup_venv.sh`). This applies to the Jupyter kernel only, not bare
-    `.venv/bin/python`, and rerunning `setup_venv.sh` overwrites `kernel.json`,
-    so reapply it afterward.
-
-Then rerun [Verify](#verify).
+`.venv`, Jupyter kernelspecs, and Application Default Credentials (ADC) exist
+**only on the machine that created them** — MUST NOT copy or sync `.venv` across
+machines, and confirm `uname -s` matches where the user opens VS Code. For macOS
+vs. Remote Linux differences (`uv`, kernelspec paths, Remote-SSH, ADC,
+subnetwork errors) and macOS Homebrew / `libomp` fallbacks when `xgboost` fails
+to import, see [references/platform_setup.md](references/platform_setup.md).
 
 ## Private Preview access errors
 
@@ -469,14 +465,14 @@ A `401` or `403` after the project has already worked, or one that names a
 missing IAM permission or role (for example an `mlflow.googleapis.com/...`
 permission or `roles/serviceusage.serviceUsageConsumer`), is an ADC or IAM
 problem, not missing preview access (see the ADC note in
-[macOS vs. Remote Linux Host](#macos-vs-remote-linux-host-ssh--cloud-workstation)).
+[references/platform_setup.md](references/platform_setup.md)).
 
 ## Verify
 
 ```bash
 cd <PROJECT_DIR>
 .venv/bin/python -m json.tool <NOTEBOOK_NAME>.ipynb > /dev/null && echo "valid JSON"
-.venv/bin/python -c "import mlflow, google.auth, xgboost; print(mlflow.__version__, xgboost.__version__)"  # omit xgboost for --template basic
+.venv/bin/python -c "import mlflow, google.auth; print(mlflow.__version__)"  # also import workload packages such as xgboost when installed
 ```
 
 **Pass/fail criteria:** `setup_venv.sh` exits `0` and prints the `pip`,

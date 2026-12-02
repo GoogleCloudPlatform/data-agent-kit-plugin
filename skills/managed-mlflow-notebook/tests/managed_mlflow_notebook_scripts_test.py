@@ -76,10 +76,14 @@ class ManagedMlflowNotebookScriptsTest(unittest.TestCase):
     self._invoke_main([
         "--output",
         out_path,
-        "--tracking-uri",
-        _TRACKING_URI,
-        "--registry-uri",
-        _REGISTRY_URI,
+        "--project",
+        "my-proj",
+        "--location",
+        "us-central1",
+        "--namespace",
+        "ns-1",
+        "--registry",
+        "reg-1",
         "--experiment-name",
         "exp-demo",
         *extra_args,
@@ -96,6 +100,16 @@ class ManagedMlflowNotebookScriptsTest(unittest.TestCase):
     with open(out_path, encoding="utf-8") as f:
       nb = json.load(f)
     _assert_all_code_cells_parse(self, nb)
+    self.assertEqual(len(nb["cells"]), 6)
+
+    install_src = "".join(nb["cells"][1]["source"])
+    self.assertIn("google-cloud-spark-connect", install_src)
+    self.assertNotIn("xgboost", install_src)
+
+    config_src = "".join(nb["cells"][2]["source"])
+    self.assertIn(f'TRACKING_URI = "{_TRACKING_URI}"', config_src)
+    self.assertIn(f'REGISTRY_URI = "{_REGISTRY_URI}"', config_src)
+    self.assertNotIn("NUM_ROWS", config_src)
 
     setup_src = "".join(nb["cells"][3]["source"])
     self.assertIn("import google_cloud_managed_mlflow", setup_src)
@@ -107,6 +121,10 @@ class ManagedMlflowNotebookScriptsTest(unittest.TestCase):
         ' "default"',
         session_src,
     )
+    self.assertNotIn("spark.dynamicAllocation.enabled", session_src)
+
+    terminate_src = "".join(nb["cells"][5]["source"])
+    self.assertIn("spark.stop(terminate=True)", terminate_src)
 
     summary = inspect_folder.inspect_notebook(out_path)
     self.assertTrue(summary["uses_mlflow"])
@@ -117,6 +135,39 @@ class ManagedMlflowNotebookScriptsTest(unittest.TestCase):
     self.assertEqual(
         summary["kernel_display_name"], "Python 3.13 (mlflow-demo)"
     )
+    self.assertEqual(summary["python_version"], "3.13")
+    self.assertEqual(summary["imported_packages_not_in_pip_cells"], [])
+    self.assertNotIn("skipped_pip_specs", summary)
+
+  def test_round_trip_spark_xgboost_demo_runtime_4_0(self) -> None:
+    out_path = self._run_new_notebook(
+        "--template",
+        "spark-xgboost-demo",
+        "--spark-region",
+        "us-central1",
+        "--kernel-name",
+        "mlflow-xgb",
+    )
+    with open(out_path, encoding="utf-8") as f:
+      nb = json.load(f)
+    _assert_all_code_cells_parse(self, nb)
+    self.assertEqual(len(nb["cells"]), 10)
+
+    install_src = "".join(nb["cells"][1]["source"])
+    self.assertIn("xgboost>=3.4.0", install_src)
+
+    config_src = "".join(nb["cells"][2]["source"])
+    self.assertIn("NUM_ROWS = 200_000", config_src)
+
+    session_src = "".join(nb["cells"][4]["source"])
+    self.assertIn('session_config.runtime_config.version = "4.0"', session_src)
+    self.assertIn(
+        'props["spark.dynamicAllocation.enabled"] = "false"', session_src
+    )
+
+    summary = inspect_folder.inspect_notebook(out_path)
+    self.assertTrue(summary["uses_mlflow"])
+    self.assertTrue(summary["installs_managed_mlflow_plugin"])
     self.assertEqual(summary["python_version"], "3.13")
     self.assertEqual(summary["imported_packages_not_in_pip_cells"], [])
     self.assertNotIn("skipped_pip_specs", summary)
@@ -140,6 +191,402 @@ class ManagedMlflowNotebookScriptsTest(unittest.TestCase):
     summary = inspect_folder.inspect_notebook(out_path)
     self.assertEqual(summary["python_version"], "3.12")
     self.assertEqual(summary["imported_packages_not_in_pip_cells"], [])
+
+  def test_constructs_uris_with_registry_and_endpoint_overrides(self) -> None:
+    out_path = os.path.join(self.tmp_dir, "overrides.ipynb")
+    self._invoke_main([
+        "--output",
+        out_path,
+        "--project",
+        "proj-track",
+        "--location",
+        "us-central1",
+        "--namespace",
+        "ns-a",
+        "--registry",
+        "reg-b",
+        "--registry-project",
+        "proj-reg",
+        "--registry-location",
+        "europe-west4",
+        "--endpoint",
+        "custom-mlflow.googleapis.com",
+        "--api-version",
+        "v1beta1",
+        "--experiment-name",
+        "exp-override",
+        "--template",
+        "basic",
+    ])
+    with open(out_path, encoding="utf-8") as f:
+      nb = json.load(f)
+    _assert_all_code_cells_parse(self, nb)
+    config_src = "".join(nb["cells"][2]["source"])
+    self.assertIn(
+        'TRACKING_URI = "https://custom-mlflow.googleapis.com/v1beta1'
+        '/projects/proj-track/locations/us-central1/namespaces/ns-a"',
+        config_src,
+    )
+    self.assertIn(
+        'REGISTRY_URI = "https://custom-mlflow.googleapis.com/v1beta1'
+        '/projects/proj-reg/locations/europe-west4/registries/reg-b"',
+        config_src,
+    )
+
+  def test_accepts_explicit_tracking_and_registry_uri_overrides(self) -> None:
+    out_path = os.path.join(self.tmp_dir, "explicit_uris.ipynb")
+    self._invoke_main([
+        "--output",
+        out_path,
+        "--tracking-uri",
+        _TRACKING_URI,
+        "--registry-uri",
+        _REGISTRY_URI,
+        "--experiment-name",
+        "exp-explicit",
+        "--template",
+        "basic",
+    ])
+    with open(out_path, encoding="utf-8") as f:
+      nb = json.load(f)
+    _assert_all_code_cells_parse(self, nb)
+    config_src = "".join(nb["cells"][2]["source"])
+    self.assertIn(f'TRACKING_URI = "{_TRACKING_URI}"', config_src)
+    self.assertIn(f'REGISTRY_URI = "{_REGISTRY_URI}"', config_src)
+
+  def test_rejects_missing_or_invalid_mlflow_components(self) -> None:
+    out_path = os.path.join(self.tmp_dir, "missing_components.ipynb")
+    with self.assertRaisesRegex(SystemExit, r"--namespace"):
+      self._invoke_main([
+          "--output",
+          out_path,
+          "--project",
+          "my-proj",
+          "--location",
+          "us-central1",
+          "--registry",
+          "reg-1",
+          "--experiment-name",
+          "exp",
+          "--template",
+          "basic",
+      ])
+
+    with self.assertRaisesRegex(SystemExit, r"--namespace"):
+      self._invoke_main([
+          "--output",
+          out_path,
+          "--project",
+          "my-proj",
+          "--location",
+          "us-central1",
+          "--namespace",
+          "../registries/bad",
+          "--registry",
+          "reg-1",
+          "--experiment-name",
+          "exp",
+          "--template",
+          "basic",
+      ])
+
+    with self.assertRaisesRegex(SystemExit, r"--location"):
+      self._invoke_main([
+          "--output",
+          out_path,
+          "--project",
+          "my-proj",
+          "--location",
+          "..",
+          "--namespace",
+          "ns-1",
+          "--registry",
+          "reg-1",
+          "--experiment-name",
+          "exp",
+          "--template",
+          "basic",
+      ])
+
+  def test_rejects_empty_and_invalid_override_flags(self) -> None:
+    out_path = os.path.join(self.tmp_dir, "bad_overrides.ipynb")
+    with self.assertRaisesRegex(SystemExit, r"--registry-project"):
+      self._invoke_main([
+          "--output",
+          out_path,
+          "--project",
+          "my-proj",
+          "--location",
+          "us-central1",
+          "--namespace",
+          "ns-1",
+          "--registry",
+          "reg-1",
+          "--registry-project",
+          "",
+          "--experiment-name",
+          "exp",
+          "--template",
+          "basic",
+      ])
+
+    with self.assertRaisesRegex(SystemExit, r"--registry-location"):
+      self._invoke_main([
+          "--output",
+          out_path,
+          "--project",
+          "my-proj",
+          "--location",
+          "us-central1",
+          "--namespace",
+          "ns-1",
+          "--registry",
+          "reg-1",
+          "--registry-location",
+          "",
+          "--experiment-name",
+          "exp",
+          "--template",
+          "basic",
+      ])
+
+    with self.assertRaisesRegex(SystemExit, r"--tracking-uri"):
+      self._invoke_main([
+          "--output",
+          out_path,
+          "--tracking-uri",
+          "",
+          "--registry-uri",
+          _REGISTRY_URI,
+          "--experiment-name",
+          "exp",
+          "--template",
+          "basic",
+      ])
+
+    with self.assertRaisesRegex(SystemExit, r"--registry-uri"):
+      self._invoke_main([
+          "--output",
+          out_path,
+          "--tracking-uri",
+          _TRACKING_URI,
+          "--registry-uri",
+          "",
+          "--experiment-name",
+          "exp",
+          "--template",
+          "basic",
+      ])
+
+    with self.assertRaisesRegex(SystemExit, r"--endpoint"):
+      self._invoke_main([
+          "--output",
+          out_path,
+          "--project",
+          "my-proj",
+          "--location",
+          "us-central1",
+          "--namespace",
+          "ns-1",
+          "--registry",
+          "reg-1",
+          "--endpoint",
+          "evil.example",
+          "--experiment-name",
+          "exp",
+          "--template",
+          "basic",
+      ])
+
+    with self.assertRaisesRegex(SystemExit, r"--endpoint"):
+      self._invoke_main([
+          "--output",
+          out_path,
+          "--project",
+          "my-proj",
+          "--location",
+          "us-central1",
+          "--namespace",
+          "ns-1",
+          "--registry",
+          "reg-1",
+          "--endpoint",
+          "...",
+          "--experiment-name",
+          "exp",
+          "--template",
+          "basic",
+      ])
+
+    with self.assertRaisesRegex(SystemExit, r"--tracking-uri"):
+      self._invoke_main([
+          "--output",
+          out_path,
+          "--tracking-uri",
+          (
+              "https://evil.example/v1alpha/projects/my-proj/locations/us-central1"
+              "/namespaces/ns-1"
+          ),
+          "--registry-uri",
+          _REGISTRY_URI,
+          "--experiment-name",
+          "exp",
+          "--template",
+          "basic",
+      ])
+
+    with self.assertRaisesRegex(SystemExit, r"--registry-uri"):
+      self._invoke_main([
+          "--output",
+          out_path,
+          "--tracking-uri",
+          _TRACKING_URI,
+          "--registry-uri",
+          _TRACKING_URI,  # Wrong collection (/namespaces/)
+          "--experiment-name",
+          "exp",
+          "--template",
+          "basic",
+      ])
+
+    with self.assertRaisesRegex(SystemExit, r"--tracking-uri"):
+      self._invoke_main([
+          "--output",
+          out_path,
+          "--tracking-uri",
+          (
+              "https://mlflow.googleapis.com/v1alpha/projects/my-proj"
+              "/locations/../namespaces/ns-1"
+          ),
+          "--registry-uri",
+          _REGISTRY_URI,
+          "--experiment-name",
+          "exp",
+          "--template",
+          "basic",
+      ])
+
+    with self.assertRaisesRegex(SystemExit, r"--tracking-uri"):
+      self._invoke_main([
+          "--output",
+          out_path,
+          "--tracking-uri",
+          _TRACKING_URI + "\n",
+          "--registry-uri",
+          _REGISTRY_URI,
+          "--experiment-name",
+          "exp",
+          "--template",
+          "basic",
+      ])
+
+  def test_rejects_conflicting_uri_and_component_flags_and_allows_mixed_mode(
+      self,
+  ) -> None:
+    out_path = os.path.join(self.tmp_dir, "conflict.ipynb")
+    with self.assertRaisesRegex(SystemExit, r"--tracking-uri.*--namespace"):
+      self._invoke_main([
+          "--output",
+          out_path,
+          "--tracking-uri",
+          _TRACKING_URI,
+          "--namespace",
+          "ns-1",
+          "--registry-uri",
+          _REGISTRY_URI,
+          "--experiment-name",
+          "exp",
+          "--template",
+          "basic",
+      ])
+
+    with self.assertRaisesRegex(SystemExit, r"--registry-uri.*--registry"):
+      self._invoke_main([
+          "--output",
+          out_path,
+          "--tracking-uri",
+          _TRACKING_URI,
+          "--registry-uri",
+          _REGISTRY_URI,
+          "--registry",
+          "reg-1",
+          "--experiment-name",
+          "exp",
+          "--template",
+          "basic",
+      ])
+
+    with self.assertRaisesRegex(
+        SystemExit, r"--registry-uri.*--registry-project"
+    ):
+      self._invoke_main([
+          "--output",
+          out_path,
+          "--tracking-uri",
+          _TRACKING_URI,
+          "--registry-uri",
+          _REGISTRY_URI,
+          "--registry-project",
+          "proj-reg",
+          "--experiment-name",
+          "exp",
+          "--template",
+          "basic",
+      ])
+
+    with self.assertRaisesRegex(SystemExit, r"--project"):
+      self._invoke_main([
+          "--output",
+          out_path,
+          "--tracking-uri",
+          _TRACKING_URI,
+          "--registry-uri",
+          _REGISTRY_URI,
+          "--project",
+          "my-proj",
+          "--experiment-name",
+          "exp",
+          "--template",
+          "basic",
+      ])
+
+    # Valid mixed mode: explicit --tracking-uri with component-built registry.
+    mixed_path = os.path.join(self.tmp_dir, "mixed.ipynb")
+    self._invoke_main([
+        "--output",
+        mixed_path,
+        "--tracking-uri",
+        _TRACKING_URI,
+        "--project",
+        "my-proj",
+        "--location",
+        "us-central1",
+        "--registry",
+        "reg-1",
+        "--experiment-name",
+        "exp",
+        "--template",
+        "basic",
+    ])
+    with open(mixed_path, encoding="utf-8") as f:
+      nb = json.load(f)
+    config_src = "".join(nb["cells"][2]["source"])
+    self.assertIn(f'TRACKING_URI = "{_TRACKING_URI}"', config_src)
+    self.assertIn(f'REGISTRY_URI = "{_REGISTRY_URI}"', config_src)
+
+  def test_infers_default_python_version_by_template_and_runtime(self) -> None:
+    spark_3_0 = self._run_new_notebook(
+        "--spark-region", "us-west1", "--runtime-version", "3.0"
+    )
+    self.assertEqual(
+        inspect_folder.inspect_notebook(spark_3_0)["python_version"], "3.12"
+    )
+    basic_3_0 = self._run_new_notebook(
+        "--template", "basic", "--runtime-version", "3.0", "--force"
+    )
+    self.assertEqual(
+        inspect_folder.inspect_notebook(basic_3_0)["python_version"], "3.13"
+    )
 
   def test_round_trip_basic_template_defaults_to_python_3_13(self) -> None:
     out_path = self._run_new_notebook("--template", "basic")

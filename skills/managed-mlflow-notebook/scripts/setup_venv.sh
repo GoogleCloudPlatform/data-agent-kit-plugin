@@ -127,7 +127,8 @@ echo "=== Verification ==="
 
 # macOS xgboost wheels link @rpath/libomp.dylib and don't bundle OpenMP, so
 # `import xgboost` fails until libomp is installed. Install it with Homebrew
-# when Homebrew is already there; never install Homebrew itself (see SKILL.md).
+# when Homebrew is already there; never install Homebrew itself (see
+# references/platform_setup.md).
 if "${venv_python}" -c 'import importlib.util, sys; sys.exit(0 if importlib.util.find_spec("xgboost") else 1)'; then
   if ! "${venv_python}" -c 'import xgboost; print("xgboost", xgboost.__version__)'; then
     [[ "${os_name}" == "Darwin" ]] || die "xgboost is installed in .venv but fails to import (see the error above)."
@@ -136,7 +137,7 @@ if "${venv_python}" -c 'import importlib.util, sys; sys.exit(0 if importlib.util
       if [[ -z "${brew_bin}" && -x "${candidate}" ]]; then brew_bin="${candidate}"; fi
     done
     [[ -n "${brew_bin}" ]] \
-      || die "xgboost can't load libomp.dylib on macOS and Homebrew (brew) wasn't found. Install Homebrew and run 'brew install libomp', or use the kernel fallback in SKILL.md (macOS: missing Homebrew / libomp)."
+      || die "xgboost can't load libomp.dylib on macOS and Homebrew (brew) wasn't found. Install Homebrew and run 'brew install libomp', or use the kernel fallback in references/platform_setup.md (macOS: missing Homebrew / libomp)."
     echo "xgboost needs libomp on macOS; installing it with ${brew_bin}..."
     "${brew_bin}" install libomp
     "${venv_python}" -c 'import xgboost; print("xgboost", xgboost.__version__)' \
