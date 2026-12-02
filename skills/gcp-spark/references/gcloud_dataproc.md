@@ -111,6 +111,12 @@ gcloud dataproc clusters create <CLUSTER_NAME> \
     --subnet=<SUBNET>
 ```
 
+-   **Co-locate Cluster Region with Storage**: When the user does not specify a
+    region, check the location of the primary target GCS or BigLake Iceberg
+    bucket (e.g., `gcloud storage buckets describe gs://<BUCKET_NAME>
+    --format="value(location)"`) and create the cluster in that matching region
+    (if it is a single region) to avoid cross-region egress and metadata
+    latency.
 -   **Auto Zone Placement**: Specify `--region=<REGION>` and **omit `--zone`**
     unless a specific zone is explicitly requested, so Dataproc automatically
     selects a zone with available GCE capacity.
@@ -118,6 +124,13 @@ gcloud dataproc clusters create <CLUSTER_NAME> \
     Dataproc system defaults (such as `--master-machine-type=n1-standard-4`,
     `--worker-machine-type=n1-standard-4`, or `--num-workers=2`) unless custom
     sizing is explicitly requested.
+-   **Hyperdisk (`HDB_TOTAL_GB`) Quota Fallback**: If cluster creation with
+    default `n4` VMs fails due to Hyperdisk quota (`HDB_TOTAL_GB`), retry by
+    switching **both** machine type (e.g.,
+    `--master-machine-type=e2-standard-4 --worker-machine-type=e2-standard-4`
+    or `n2-standard-4`) **and** boot disk type
+    (`--master-boot-disk-type=pd-balanced --worker-boot-disk-type=pd-balanced`)
+    together — `n4` instances do not support `pd-standard` or `pd-balanced`.
 -   **Connector-Specific Flags & Scopes**: Refer to the target connector's
     reference file (`references/biglake_iceberg.md`,
     `references/jdbc_cloudsql.md`, `references/aws_s3.md`,
@@ -241,6 +254,14 @@ gcloud dataproc batches submit pyspark <SCRIPT_PATH.py> \
 
 You MUST set the `--deps-bucket` to a root GCS bucket URI (`gs://<BUCKET_NAME>`). Do NOT pass a subfolder path (e.g. `gs://<BUCKET_NAME>/deps`), or `gcloud` will fail with `Invalid bucket name`.
 
+-   **Choosing `--deps-bucket` when not explicitly specified**: Reuse an
+    existing root GCS bucket already referenced in the user's request (such as
+    the root bucket `gs://<BUCKET_NAME>` hosting `--jars` or input/output data),
+    or check for an existing writable staging bucket. **Never** invent a
+    non-existent bucket name (e.g., `gs://<BUCKET_NAME>-deps` or
+    `gs://<PROJECT>-temp`), because `gcloud` attempts `storage.buckets.create`
+    and fails with `403` in least-privilege environments.
+
 #### Spark SQL batch submission (`spark-sql`)
 
 Prefer MCP if available. If using gcloud, use this command template (pass
@@ -285,7 +306,14 @@ For asynchronous execution, you must poll the batch status until state is
 #### Iceberg REST
 
 -   **Dependency**:
-    -   **Dataproc Serverless**: Pre-installed on the default Spark classpath (`/usr/lib/spark/jars/`). Do **NOT** pass `spark.jars.packages=org.apache.iceberg:...` (which risks Scala binary mismatches or missing `GCSFileIO` classes).
+    -   **Dataproc Serverless**: Pre-installed on the default Spark classpath
+        in runtime `2.3+`; pass `--version=2.3` (or newer) when configuring the
+        catalog in PySpark code (on default runtime `2.2`, Iceberg JARs are
+        only linked onto `/usr/lib/spark/jars/` if
+        `spark.sql.catalog.<BUCKET_NAME>.rest.auth.type` is set to
+        `org.apache.iceberg.gcp.auth.GoogleAuthManager` via `--properties`). Do
+        **NOT** pass `spark.jars.packages=org.apache.iceberg:...` (which risks
+        Scala binary mismatches or missing `GCSFileIO` classes).
     -   **Dataproc on GCE Clusters**: Enable `--optional-components=ICEBERG` at cluster creation (which adds `/usr/lib/iceberg/lib/*` to `SPARK_DIST_CLASSPATH`), or pass the local VM JARs from `/usr/lib/iceberg/lib/` via `--jars` if submitting to an existing cluster without the optional component.
 -   **Notes**:
     -   In code use `<CATALOG>.<DATASET>.<TABLE>` (not project ID).
@@ -531,4 +559,5 @@ To detect idle clusters wasting compute spend:
 4.  Recommend `gcloud dataproc clusters update <CLUSTER_NAME> --region=<REGION>
     --stop-max-idle=30m` (or `--delete-max-idle=30m`), or deleting the cluster
     after explicit user confirmation. **Never delete a running cluster without
-    user confirmation.**
+    user confirmation** (unless the user's request already explicitly instructs
+    deleting a temporary cluster after the job completes).
