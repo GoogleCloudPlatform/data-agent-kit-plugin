@@ -443,6 +443,34 @@ two options:
 
 Then rerun [Verify](#verify).
 
+## Private Preview access errors
+
+Managed Service for MLflow is in Private Preview: only allowlisted Google Cloud
+organizations or projects can enable `mlflow.googleapis.com`. If you hit one of
+the errors below, stop: do NOT retry, enable APIs yourself, invent URIs, or
+rewrite or regenerate the notebook to work around it. Tell the user what the
+error means instead:
+
+-   **`SERVICE_DISABLED`, or "MLflow API has not been used in project ... before
+    or it is disabled"** (the plugin's `GcpMlflowApiError` prints only this
+    message, without `SERVICE_DISABLED`): the API isn't enabled in the project.
+    They can enable it with
+    `gcloud services enable mlflow.googleapis.com --project=<PROJECT_ID>`. Point
+    them to `gcloud`, not the Console link in the error: Private Preview APIs
+    don't show up in the Console API Library.
+-   **Enabling fails with `PERMISSION_DENIED`** (for example "Permission denied
+    to enable service [mlflow.googleapis.com]"): either their organization or
+    project doesn't have Private Preview access yet, and they can ask their
+    Google Cloud contact for it, or they lack `serviceusage.services.enable` on
+    the project (for example through `roles/serviceusage.serviceUsageAdmin`) and
+    need a project admin.
+
+A `401` or `403` after the project has already worked, or one that names a
+missing IAM permission or role (for example an `mlflow.googleapis.com/...`
+permission or `roles/serviceusage.serviceUsageConsumer`), is an ADC or IAM
+problem, not missing preview access (see the ADC note in
+[macOS vs. Remote Linux Host](#macos-vs-remote-linux-host-ssh--cloud-workstation)).
+
 ## Verify
 
 ```bash
