@@ -31,7 +31,9 @@ gcloud storage ls gs://<TARGET_BUCKET>/
         with `--files` in Step 2), `jarFileUris` (JVM dependencies), `args`, and
         `properties`; for Scala/Java (`sparkJob`): `mainJarFileUri` (or
         `mainClass` with `jarFileUris`), `jarFileUris`, `fileUris`,
-        `archiveUris`, `args`, and `properties`;
+        `archiveUris`, `args`, and `properties`; for Spark SQL (`sparkSqlJob`):
+        `queryFileUri` (or inline `queryList.queries`), `scriptVariables`,
+        `jarFileUris`, and `properties`;
     -   `status.state`, for context (a failed source job doesn't block the
         analysis).
 4. Describe the source cluster:
@@ -44,6 +46,9 @@ gcloud storage ls gs://<TARGET_BUCKET>/
     - **Source image version:** `config.softwareConfig.imageVersion`.
     - **Subnet:** `config.gceClusterConfig.subnetworkUri`. If only `networkUri` is set, ask the user for a subnet before Step 2.
     - **Service account:** `config.gceClusterConfig.serviceAccount` (absent means the default Compute Engine service account).
+    -   **Metastore:** `config.metastoreConfig.dataprocMetastoreService`, if the
+        source cluster attached a Dataproc Metastore service (carry it forward
+        to Step 2 with `--dataproc-metastore=<METASTORE_SERVICE>`).
     - **Custom image:** a `config.masterConfig.imageUri` outside the `cloud-dataproc` project (`projects/<IMAGE_PROJECT>/global/images/<IMAGE_NAME>`). Inspect its base Managed Spark version with:
 
         ```bash
