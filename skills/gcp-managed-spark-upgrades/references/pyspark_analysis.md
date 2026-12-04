@@ -3,15 +3,21 @@
 PySpark-specific checks: the Python runtime, Python language changes, Python
 dependencies, Conda and Pixi, and build checks. Use it with
 `spark_migration_reference.md`, which covers what every job type shares (version
-mapping, component versions, connectors, GPU/RAPIDS, and the Spark migration
-notes, including PySpark's).
+mapping, component versions, the Java runtime, connectors, GPU/RAPIDS, and the
+Spark migration notes, including PySpark's).
 
 ## Procedure
 
 1. Take the target's Python version and preinstalled Python libraries from its component page ("Component Versions" in `spark_migration_reference.md`).
 2.  Scan every `.py` file and configuration script as sections 1–3 below
     describe, and check the Spark migration notes, PySpark's included, as "Spark
-    Migration Notes" in `spark_migration_reference.md` describes.
+    Migration Notes" in `spark_migration_reference.md` describes. If the job
+    executes inline SQL (`spark.sql(...)`, `sqlContext.sql(...)`,
+    `selectExpr(...)`, `expr(...)`), sets `spark.sql.*` properties, or loads
+    `.sql` files, also check those queries and properties with
+    `spark_sql_analysis.md` (sections 1–2) and run its Catalyst parser and
+    built-in function checks (`spark_sql_analysis.md`, sections 4.1 and 4.2)
+    alongside the Python build checks in section 4.
 3. Check the dependencies (sections 2 and 3) and run the build checks (section 4).
 4. Record each finding with its `file:line`, why it breaks on the target, and the fix. The report format is in SKILL.md Step 3.
 
@@ -21,11 +27,12 @@ notes, including PySpark's).
 
 Don't infer the target Python version from the track number: the same track can
 ship different Python versions (cluster image 2.2 ships Python 3.11, Serverless
-runtime 2.2 ships Python 3.12, and Serverless runtime 2.3 ships Python 3.11).
-For sanity-checking version pins, use the Python versions that the source and
-target Spark versions support and the target PySpark's minimum pandas, NumPy,
-and PyArrow versions: the index that `fetch_migration_notes.py` prints lists
-them ("Spark Migration Notes" in `spark_migration_reference.md`, which also says
+runtime 2.2 ships Python 3.12, and Serverless runtime 2.3 ships Python 3.11;
+cluster image and Serverless runtime 4.0 both ship Python 3.13). For
+sanity-checking version pins, use the Python versions that the source and target
+Spark versions support and the target PySpark's minimum pandas, NumPy, and
+PyArrow versions: the index that `fetch_migration_notes.py` prints lists them
+("Spark Migration Notes" in `spark_migration_reference.md`, which also says
 where to find any that it marks as unavailable). Also check that
 `requirements.txt` or `setup.py` doesn't force an incompatible Python version.
 
@@ -63,7 +70,8 @@ PySpark's minimum versions (section 1).
     `2.1.119+`, `2.2.87+`, and `2.3.36+` (older cluster images that still have
     them are no longer allowed), and Serverless runtimes `1.2.89+`, `2.2.89+`,
     and `2.3.42+`. The affected versions changed over several releases, so check
-    the [release notes](https://cloud.google.com/dataproc/docs/release-notes)
+    the
+    [release notes](https://docs.cloud.google.com/managed-spark/docs/release-notes)
     for the target version.
 -   Without preconfigured channels, the `dataproc:conda.packages` property and a
     plain `conda install <package>` fail. Declare the channel explicitly:
@@ -75,10 +83,11 @@ PySpark's minimum versions (section 1).
         (or an explicit mirror channel).
 -   If Conda is configured through cluster properties, the code can't fix it:
     report the change needed when the target cluster is created.
--   **Image 3.0 uses Pixi:** cluster image 3.0 (and Serverless runtime 3.0)
-    manages Python with Pixi instead of Conda, with `conda-forge` preconfigured
-    via `prefix.dev`. On cluster image 3.0, `dataproc:conda.packages` (run via
-    `pixi add`; pass `<package>==<version>` without `<channel>::` prefixes) and
+-   **Images and runtimes 3.0+ use Pixi:** cluster images `3.0` and `4.0` (and
+    Serverless runtimes `3.0` and `4.0`) manage Python with Pixi instead of
+    Conda, with `conda-forge` preconfigured via `prefix.dev`. On cluster images
+    `3.0` and `4.0`, `dataproc:conda.packages` (run via `pixi add`; pass
+    `<package>==<version>` without `<channel>::` prefixes) and
     `dataproc:pip.packages` remain supported, whereas
     `dataproc:conda.env.config.uri` (`environment.yml`) and `conda install` in
     initialization actions do not work—migrate those to
@@ -125,7 +134,7 @@ a specific version of `pyspark` into the execution environment without a full
 installation. This check downloads the `pyspark` package (several hundred MB).
 Execute the job's own import statements for the standard library, `pyspark`,
 pandas, NumPy, and PyArrow with the target Python and PySpark, with the
-`[sql,ml]` extras that install NumPy, pandas, and PyArrow across Spark 2.4–4.1
+`[sql,ml]` extras that install NumPy, pandas, and PyArrow across Spark 2.4–4.2+
 (add `connect` on Spark 3.4+ or `pipelines` on Spark 4.1+ only when the job
 imports `pyspark.sql.connect` or `pyspark.pipelines`):
 
