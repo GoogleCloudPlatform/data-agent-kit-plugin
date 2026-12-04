@@ -31,7 +31,9 @@ gcloud storage ls gs://<TARGET_BUCKET>/
         with `--files` in Step 2), `jarFileUris` (JVM dependencies), `args`, and
         `properties`; for Scala/Java (`sparkJob`): `mainJarFileUri` (or
         `mainClass` with `jarFileUris`), `jarFileUris`, `fileUris`,
-        `archiveUris`, `args`, and `properties`;
+        `archiveUris`, `args`, and `properties`; for Spark SQL (`sparkSqlJob`):
+        `queryFileUri` (or inline `queryList.queries`), `scriptVariables`,
+        `jarFileUris`, and `properties`;
     -   `status.state`, for context (a failed source job doesn't block the
         analysis).
 4. Describe the source cluster:
@@ -41,9 +43,14 @@ gcloud storage ls gs://<TARGET_BUCKET>/
     ```
     Extract:
 
-    - **Source image version:** `config.softwareConfig.imageVersion`.
+    -   **Source image version:** `config.softwareConfig.imageVersion` and
+        `config.softwareConfig.optionalComponents` (note Iceberg/Delta
+        activation on image `4.0`).
     - **Subnet:** `config.gceClusterConfig.subnetworkUri`. If only `networkUri` is set, ask the user for a subnet before Step 2.
     - **Service account:** `config.gceClusterConfig.serviceAccount` (absent means the default Compute Engine service account).
+    -   **Metastore:** `config.metastoreConfig.dataprocMetastoreService`, if the
+        source cluster attached a Dataproc Metastore service (carry it forward
+        to Step 2 with `--dataproc-metastore=<METASTORE_SERVICE>`).
     - **Custom image:** a `config.masterConfig.imageUri` outside the `cloud-dataproc` project (`projects/<IMAGE_PROJECT>/global/images/<IMAGE_NAME>`). Inspect its base Managed Spark version with:
 
         ```bash
@@ -74,10 +81,61 @@ gcloud storage ls gs://<TARGET_BUCKET>/
 
 ## Target image version
 
-- Accepted formats: `<major>.<minor>[.<sub-minor>][-<distro>]` (e.g. `2.2`, `2.2-debian12`, `2.2.88-debian12`).
+-   Accepted formats: `<major>.<minor>[.<sub-minor>][-<distro>]` (e.g. `2.2`,
+    `2.2-debian12`, `2.2.88-debian12`, `4.0`, `4.0-debian13`, `4.0.0-debian13`).
 - Run `resolve_version.py --type=cluster` on every target, with or without a sub-minor, and with the `--distro` that SKILL.md Step 1.4 describes. Without a sub-minor, it resolves the newest one that hasn't been rolled back. With a sub-minor, it validates that version instead: it rejects a rolled-back version or one that isn't on the track's release page, and appends a missing distro (e.g. `--version=2.2.88 --distro=debian12` prints `2.2.88-debian12`). The release page lists only recent sub-minors; for an older one, the script needs a specific distro (e.g. `--distro=debian12`) and keeps the version with a warning, so check it in the release notes.
-- If the script can't run, read the version columns on `https://cloud.google.com/dataproc/docs/concepts/versioning/dataproc-release-<major.minor>` and take the newest one for the chosen distro (for a target with a sub-minor, confirm instead that it's listed for that distro).
-- Skim the release notes (https://cloud.google.com/dataproc/docs/release-notes) for the chosen version. If a version the script resolved has a known critical issue, pick the previous sub-minor and explain why in the report. If the user named the sub-minor and the script rejects it or it has a known issue, tell the user and offer the newest sub-minor that hasn't been rolled back, instead of switching on your own.
+-   Distros change between tracks (e.g. `debian12`/`ubuntu22` on 2.3,
+    `debian13`/`ubuntu24` on 3.0 and 4.0): pass the source's OS family (e.g.
+    `--distro=debian`), not its exact distro. The GPU image is its own family
+    (`--distro=ml-ubuntu`), and an OS family never selects it.
+-   If the script can't run, read the version columns on
+    `https://docs.cloud.google.com/managed-spark/docs/concepts/versioning/image-release-<major.minor>`
+    and take the newest one for the chosen distro (for a target with a
+    sub-minor, confirm instead that it's listed for that distro).
+-   Skim the release notes
+    (https://docs.cloud.google.com/managed-spark/docs/release-notes) for the
+    chosen version. If a version the script resolved has a known critical issue,
+    pick the previous sub-minor and explain why in the report. If the user named
+    the sub-minor and the script rejects it or it has a known issue, tell the
+    user and offer the newest sub-minor that hasn't been rolled back, instead of
+    switching on your own.
+
+## Image 4.0 platform changes
+
+When targeting cluster image `4.0`
+(https://docs.cloud.google.com/managed-spark/docs/concepts/versioning/image-release-4.0),
+report these platform changes alongside the Spark 4.2 migration notes:
+
+-   **Java 25 default (Java 21 backward compatibility):** Image `4.0` runs Spark
+    workloads on Java 25 and also includes Java 21 for backward compatibility.
+    Check JVM options, bytecode, and libraries against JDK 25 (or note if an
+    explicit `JAVA_HOME` override to Java 21 is needed temporarily).
+-   **Python 3.13 with Pixi:** Image `4.0` uses Pixi instead of Conda
+    (`pyspark_analysis.md`, section 3).
+-   **Pre-installed optional components (Iceberg & Delta Lake):** Apache Iceberg
+    (`1.12.0`) and Delta Lake (`4.4.0`) are pre-installed in `4.0` images, but
+    must still be activated at cluster creation via
+    `--optional-components=ICEBERG` / `--optional-components=DELTA`. On standard
+    `4.0` clusters, omitting the `ICEBERG` optional component automatically
+    filters Iceberg session extensions and default catalogs from
+    `spark-defaults.conf` during cluster activation.
+-   **Unsupported components & Hive 4.2 limitations:**
+    -   **Apache Hudi** is not supported in image `4.0` (report as a blocker if
+        the workload depends on Hudi).
+    -   Direct **Hive 4.2** queries using BigQuery Metastore, BigLake Metastore,
+        or Dataproc Metastore are not supported on image `4.0`.
+    -   **Delta Lake `4.x`** does not support Hive queries (queries on Delta
+        Lake 4.4 tables cannot execute on Hive).
+-   **GPU clusters require `4.0-ml-ubuntu24`:** All `4.0` images except
+    `4.0-ml-ubuntu24` enable `cgroups V2`, which YARN GPU discovery does not
+    support. Always use `--distro=ml-ubuntu` (`4.0.x-ml-ubuntu24`) for GPU
+    clusters.
+-   **YARN DominantResourceCalculator:** Default YARN resource calculator
+    changed from `DefaultResourceCalculator` to `DominantResourceCalculator`
+    (scales on dominant CPU/memory resource, affecting Autoscaler behavior).
+-   **Flexible VM machine types:** Creating a `4.0` cluster without specifying a
+    machine type assigns a ranked list of flexible VM machine types (N4/N2/E2);
+    Step 2 still matches the source cluster's machine types when known.
 
 ## Subnet checks (before Step 2)
 

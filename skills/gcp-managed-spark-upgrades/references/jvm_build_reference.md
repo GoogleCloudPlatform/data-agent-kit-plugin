@@ -46,8 +46,8 @@ A Scala/Java job runs compiled code: the `mainJarFileUri` of its `sparkJob`
     -   Java version:
         `javap -v -cp <JAR> <fully.qualified.ClassName> | grep major` prints the
         class-file version, which is the Java version plus 44 (52 is Java 8, 65
-        is Java 21). Classes compiled for a newer Java than the target's fail
-        with `UnsupportedClassVersionError`.
+        is Java 21, 69 is Java 25). Classes compiled for a newer Java than the
+        target's fail with `UnsupportedClassVersionError`.
     -   Scala version, if the jar has no Maven metadata: the Scala library
         classes that its bytecode references (`javap -c -p` on a few classes)
         identify it. Bytecode compiled for Scala 2.13 references
@@ -271,12 +271,16 @@ after the upgrade (all checks must pass). Take `<TARGET_SPARK>`,
     project).
 -   Use the project's own build tool: its wrapper (`./mvnw`, `./gradlew`) if it
     has one, otherwise the installed `sbt`, `mvn`, or `gradle`.
--   Pick the JDK through `JAVA_HOME`, preferably one of exactly `<TARGET_JAVA>`.
-    L1–L3 need a JDK of `<TARGET_JAVA>` or newer (an older one can't compile for
-    the target's Java or read the target Spark's bytecode), and L4 needs one
-    that the target's Spark supports (`fetch_migration_notes.py` prints them).
-    The build tool and its plugins must support that JDK: Gradle lists the Java
-    versions that each of its releases supports
+-   Pick the JDK through `JAVA_HOME`, preferably one of exactly `<TARGET_JAVA>`
+    (check installed JDKs under `/usr/lib/jvm/`, e.g.
+    `/usr/lib/jvm/temurin-25-jdk` when targeting Java 25 on image/runtime `4.0`,
+    and keep `PATH="$JAVA_HOME/bin:$PATH"`). L1–L3 need a JDK of `<TARGET_JAVA>`
+    or newer (an older one can't compile for the target's Java or read the
+    target Spark's bytecode), and L4 needs one that the target's Spark supports
+    (`fetch_migration_notes.py` prints them; Spark 4.2 supports Java 17/21/25,
+    and Scala 2.13.17 + sbt 1.9+ support JDK 25). The build tool and its plugins
+    must support that JDK: Gradle lists the Java versions that each of its
+    releases supports
     (https://docs.gradle.org/current/userguide/compatibility.html), a plugin
     that is too old fails with errors such as
     `Unsupported class file major version <N>`, and `scala_analysis.md`

@@ -40,17 +40,23 @@ import sys
 from typing import Callable
 import urllib.request
 
+# Managed Service for Apache Spark documentation pages. Tracks from 4.0 on are
+# published only under these URLs; the legacy Dataproc URLs
+# (dataproc/docs/.../dataproc-release-<track>) return HTTP 404 for them.
 _CLUSTER_PAGE = (
-    "https://cloud.google.com/dataproc/docs/concepts/versioning/"
-    "dataproc-release-{track}"
+    "https://docs.cloud.google.com/managed-spark/docs/concepts/versioning/"
+    "image-release-{track}"
 )
 _SERVERLESS_PAGE = (
-    "https://cloud.google.com/dataproc-serverless/docs/concepts/versions/"
+    "https://docs.cloud.google.com/managed-spark/docs/concepts/versions/"
     "spark-runtime-{track}"
 )
 _SERVERLESS_VERSIONS_PAGE = (
-    "https://cloud.google.com/dataproc-serverless/docs/concepts/versions/"
-    "spark-runtime-versions"
+    "https://docs.cloud.google.com/managed-spark/docs/concepts/versions/"
+    "serverless-versions"
+)
+_RELEASE_NOTES_PAGE = (
+    "https://docs.cloud.google.com/managed-spark/docs/release-notes"
 )
 _FETCH_TIMEOUT_SECONDS = 60
 
@@ -110,7 +116,10 @@ def clean_html(text: str) -> str:
 def _parse_gce_header(header: str) -> list[str]:
   """Parses a GCE header string into individual version-distro candidates.
 
-  Example: "2.2.84-debian12/rocky9" -> ["2.2.84-debian12", "2.2.84-rocky9"]
+  Examples: "2.2.84-debian12/rocky9" -> ["2.2.84-debian12", "2.2.84-rocky9"];
+  "4.0.0-debian13/-ubuntu24/-ml-ubuntu24/-rocky92026/11/19" (whitespace already
+  removed) -> ["4.0.0-debian13", "4.0.0-ubuntu24", "4.0.0-ml-ubuntu24",
+  "4.0.0-rocky9"].
   """
   match = re.fullmatch(r"([\d.]+(?:-RC\d+)?)-(.*)", header)
   if not match:
@@ -181,7 +190,7 @@ def get_rolled_back_versions() -> set[str]:
       A set of version strings that have been rolled back.
   """
   urls = [
-      "https://cloud.google.com/dataproc/docs/release-notes",
+      _RELEASE_NOTES_PAGE,
   ]
   rolled_back = set()
 
@@ -426,7 +435,7 @@ def resolve_cluster(
       return 1
 
     # Older than every release on the page, so it can't be verified there.
-    if not distro_filter or distro_filter.isalpha():
+    if not distro_filter or not any(c.isdigit() for c in distro_filter):
       print(
           f"Error: {target_prefix} is older than the releases listed at {url},"
           " so its distro can't be looked up. Pass a specific distro, e.g."
