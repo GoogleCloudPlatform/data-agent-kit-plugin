@@ -3,32 +3,33 @@
 ## Table of Contents
 
 -   [Storage Snapshot & Billing Model Comparison Query](#storage-snapshot-billing-model-comparison-query)
-    (Lines 18-107)
+    (Lines 19-108)
 -   [Dataset Storage Configuration Query](#dataset-storage-configuration-query)
-    (Lines 108-127)
+    (Lines 109-128)
 -   [Partition Level Aging & Storage Query](#partition-level-aging-storage-query)
-    (Lines 128-146)
+    (Lines 129-147)
 -   [Daily Storage Usage Timeline (Time-Integral Conversion)](#daily-storage-usage-timeline-time-integral-conversion)
-    (Lines 147-175)
+    (Lines 148-176)
 -   [Table Partitioning, Clustering & Filter Enforcement Audit](#table-partitioning-clustering-filter-enforcement-audit)
-    (Lines 176-238)
--   [Search Index Coverage Query](#search-index-coverage-query) (Lines 239-262)
--   [Placeholder Definitions](#placeholder-definitions) (Lines 263-268)
+    (Lines 177-239)
+-   [Search Index Coverage Query](#search-index-coverage-query) (Lines 240-263)
+-   [Placeholder Definitions](#placeholder-definitions) (Lines 264-274)
+-   [References](#references) (Lines 275-277)
 
 ## Storage Snapshot & Billing Model Comparison Query
 
 > [!NOTE] The `DECLARE` parameters in the query below reflect default US
 > multi-region list pricing ($/GiB/month). Because BigQuery storage pricing
 > varies across regions (e.g., non-US regions such as `europe-west1` or
-> `asia-northeast1`), verify the current rates for your specific region at
-> [BigQuery Storage Pricing](https://cloud.google.com/bigquery/pricing#storage)
-> and update the `DECLARE` rates before running.
+> `asia-northeast1`), verify the current rates for your specific region in
+> BigQuery Storage Pricing (see References) and update the `DECLARE` rates
+> before running.
 
 ```googlesql
 -- Default pricing parameters below reflect US multi-region standard list rates ($/GiB/month).
 -- IMPORTANT: Storage rates vary by region (e.g., non-US regions).
 -- Verify and update these DECLARE variables for your specific region before executing.
--- Reference: https://cloud.google.com/bigquery/pricing#storage
+-- Reference: https://cloud.google.com/bigquery/pricing#storage-pricing
 DECLARE active_logical_gib_price FLOAT64 DEFAULT 0.02;
 DECLARE long_term_logical_gib_price FLOAT64 DEFAULT 0.01;
 DECLARE active_physical_gib_price FLOAT64 DEFAULT 0.04;
@@ -63,7 +64,7 @@ WITH
       1
   )
 SELECT
-  '{region}' AS region,
+  @region AS region,
   dataset_name,
   ROUND(active_logical_gib, 2) AS active_logical_gib,
   ROUND(long_term_logical_gib, 2) AS long_term_logical_gib,
@@ -139,7 +140,7 @@ SELECT
 FROM
   `{project_id}`.`{dataset_id}`.INFORMATION_SCHEMA.PARTITIONS
 WHERE
-  table_name = '{table_name}'
+  table_name = @table_name
 ORDER BY
   partition_id DESC;
 ```
@@ -262,7 +263,15 @@ ORDER BY
 
 ## Placeholder Definitions
 
--   **`{project_id}`**: Google Cloud project ID.
--   **`{region}`**: Storage region (e.g. `us`, `europe-west1`).
--   **`{dataset_id}`**: Dataset name/schema containing the table.
--   **`{table_name}`**: Table name to inspect.
+-   **Validated SQL Identifiers:**
+    -   **`{project_id}`**: Google Cloud project ID.
+    -   **`{region}`**: Storage region (e.g. `us`, `europe-west1`).
+    -   **`{dataset_id}`**: Dataset name/schema containing the table.
+-   **Query Parameters (`STRING` via `--parameter='name:STRING:value'`):**
+    -   **`@region`**: Storage region label projected in query output.
+    -   **`@table_name`**: Table name to inspect in
+        `INFORMATION_SCHEMA.PARTITIONS`.
+
+## References
+
+-   [BigQuery Storage Pricing](https://cloud.google.com/bigquery/pricing#storage-pricing)
