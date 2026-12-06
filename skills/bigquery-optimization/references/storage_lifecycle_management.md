@@ -12,7 +12,7 @@ Decision matrix and parameters for at-rest storage right-sizing.
 | **Unpartitioned Table** | Mature table (>90d) with active-only spend | Partition table by date or timestamp | Unlocks 50% Long-Term discount on historical rows |
 | **Dev/Test Replication** | Full CTAS staging table copies | Replace with `CREATE TABLE CLONE` | Billed only for delta blocks added/modified |
 | **Disaster Recovery** | Point-in-time table backups | Replace with `CREATE SNAPSHOT TABLE` | Billed only for modified/deleted base rows |
-| **Cold Compliance** | Data accessed <1 time/year | Export to GCS Archive + query via BigLake | ~8x cheaper than BigQuery long-term logical rate |
+| **Cold Compliance** | Data accessed <1 time/year | Export to Cloud Storage Archive + query via BigLake | ~8x cheaper than BigQuery long-term logical rate |
 <!-- mdformat on -->
 
 ## 2. Savings Formulas & Calculation
