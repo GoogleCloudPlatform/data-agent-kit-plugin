@@ -83,16 +83,16 @@ Every search index proposal must tell the user how to verify it, in two steps:
 
 ## Telemetry & Data Retrieval Reference
 
-If the `bigquery-observability` skill is available in your workspace, refer to
+If the `@skill:bigquery-observability` skill is available in your workspace, refer to
 its telemetry references for the query templates. All decision rules and DDL
 templates are self-contained within this guide. Without that skill, check
 `index_status` and `coverage_percentage` in the dataset-qualified
 `INFORMATION_SCHEMA.SEARCH_INDEXES` view, and `search_statistics` in the
 region-qualified `INFORMATION_SCHEMA.JOBS` view.
 
-*   **Index Coverage:** See the `bigquery-observability` skill
+*   **Index Coverage:** See the `@skill:bigquery-observability` skill
     (`references/storage_footprints.md`, section "Search Index Coverage Query").
-*   **Index Usage:** See the `bigquery-observability` skill
+*   **Index Usage:** See the `@skill:bigquery-observability` skill
     (`references/job_performance_queries.md`, section "Search Index Usage") for
     `search_statistics.index_usage_mode` and `index_unused_reasons`. For a
     single job, `bq show --format=prettyjson --location={location} -j
