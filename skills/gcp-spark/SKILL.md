@@ -17,7 +17,7 @@ description: |
   - Troubleshooting failed Spark jobs or Dataproc batches (use @skill:gcp-spark-troubleshooting).
 license: Apache-2.0
 metadata:
-  version: v37
+  version: v38
   publisher: google
 ---
 
@@ -226,11 +226,17 @@ metadata:
     destination schema match, use `df.printSchema()` for dataframe schema and
     refer to `@skill:discover-assets` skill or
     `references/schema_direct_inspection.md` to verify destination schema.
-6.  **Compile code before executing**: For notebooks convert them to python
-    script using `jupyter nbconvert --to script your-notebook.ipynb` first. Then
-    compile the resulting python script using
-    `python3 -m py_compile your-script.py`. The same can be done for pyspark
-    source code (skip `py_compile` for pure `.sql` scripts).
+6.  **Compile code before executing**: For notebooks, export the code with the
+    `python` exporter to an explicit `.py` file, then compile that file:
+
+    ```bash
+    jupyter nbconvert --to python --stdout your-notebook.ipynb \
+      > /tmp/nb_check.py && python3 -m py_compile /tmp/nb_check.py
+    ```
+
+    Compile PySpark scripts directly with `python3 -m py_compile your-script.py`
+    (skip pure `.sql` scripts). Fix any `SyntaxError` it reports; if the check
+    itself cannot run, say so and continue to step 7 instead of stopping.
 7.  **Execute script or notebook**: When requested to run a job, script,
     session, or execute notebook cells against Managed Spark, refer to
     `references/gcloud_dataproc.md` on how to execute code on Dataproc
