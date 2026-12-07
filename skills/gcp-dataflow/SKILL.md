@@ -1,33 +1,19 @@
 ---
 name: gcp-dataflow
-description: >
-  Guides writing, packaging, executing, and troubleshooting Apache Beam
-  pipelines on Dataflow. Use when creating new pipelines, configuring Flex
-  Templates, or analyzing performance of Dataflow jobs. Capabilities include
-  Java/Python/Go setup, Cloud Build integration, and deep diagnostic analysis
-  of job health and autoscaling.
+description: >-
+  Dataflow (Apache Beam) pipelines, templates, and job
+  diagnostics/troubleshooting (batch or streaming). Moves data between Pub/Sub,
+  Kafka, BigQuery, Spanner, Bigtable, SQL databases, Splunk, Datadog,
+  Elasticsearch, and GCS files (Avro, Parquet, CSV, JSON). ML
+  inference/embeddings (PyTorch, TensorFlow, Hugging Face).
 
-  Use when:
-  - Creating an Apache Beam Dataflow pipeline.
-  - Creating a Google Dataflow Flex Template.
-  - Using an existing Google Dataflow Template.
-  - Debugging Dataflow pipeline
-  - Troubleshooting Dataflow pipeline
-  - Analyzing Performance of Dataflow pipeline.
-
-  Key capabilities: Java/Python/Go project setup, Flex Templates (with
-  Cloud Build), and diagnostics for streaming job health, bottlenecks,
-  and autoscaling.
-
-  Do NOT use for:
-  - General GCP resource management unrelated to Dataflow.
-  - Issues with other GCP services (e.g., GCE, GCS, BigQuery) unless directly
-    impacting Dataflow pipeline execution.
-  - Pipeline technologies other than Apache Beam on Dataflow.
-
+  Also: MongoDB, Firestore, Datastream, and CDC sources; TFRecord files; custom
+  Python/Java/Go transforms, external API lookups, and cross-system joins;
+  compacting or reshaping files; Classic/Flex Templates; and streaming job
+  health, bottlenecks, and autoscaling analysis.
 license: Apache-2.0
 metadata:
-  version: v6
+  version: v8
   publisher: google
 ---
 
