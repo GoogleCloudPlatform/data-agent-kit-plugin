@@ -13,10 +13,12 @@ description: >-
   Spark XGBoost starter (spark-xgboost-demo) through the
   google-cloud-managed-mlflow plugin; for a folder that already has an MLflow
   notebook, sets up the environment for that notebook without generating a new
-  one. Use when creating, scaffolding, or running a Managed MLflow notebook,
-  when setting up or fixing its .venv or kernel, or when %pip fails with "No
-  module named pip". Do NOT use for open-source MLflow servers, Databricks
-  MLflow, or MLflow server-side implementation changes.
+  one. Also supports creating a new Managed MLflow namespace or model registry
+  via the REST API when requested. Use when creating, scaffolding, or running a
+  Managed MLflow notebook, creating a Managed MLflow namespace or registry, when
+  setting up or fixing its .venv or kernel, or when %pip fails with "No module
+  named pip". Do NOT use for open-source MLflow servers, Databricks MLflow, or
+  MLflow server-side implementation changes.
 ---
 
 # Managed MLflow Notebook
@@ -43,26 +45,63 @@ Set `SKILL_DIR` to the directory containing this `SKILL.md` (the installed
 Treat the bundled scripts as opaque CLI tools: pass `--help` if you need flag
 details rather than reading their source code.
 
-## Step 0: Verify Environment and Pick the Mode
+## Step 0: Pick the Workflow, Check MLflow API, and Verify Environment
 
-Check where your shell runs (`uname -s`: `Darwin` = macOS, `Linux` = Linux
-workstation) and inspect the target folder:
+1.  **Route by request intent:**
 
-```bash
-python3 "$SKILL_DIR/scripts/inspect_folder.py" <PROJECT_DIR>
-```
+    -   **Create a namespace or model registry:** Ask only for `<PROJECT_ID>`
+        and `<LOCATION>`, run the API pre-check below (which also returns
+        supported `locations` to validate `<LOCATION>`), and follow
+        [references/create_resources.md](references/create_resources.md). Stop
+        after creation unless the user also asked for a notebook.
+    -   **Notebook setup or scaffolding:** Check `uname -s` (`Darwin` = macOS,
+        `Linux` = Linux) and run the read-only folder check first:
 
-Route based on the JSON `mode` field in stdout:
+        ```bash
+        python3 "$SKILL_DIR/scripts/inspect_folder.py" <PROJECT_DIR>
+        ```
 
--   **`mode`: `"existing"`** (folder has at least one notebook that uses
-    MLflow): follow
-    [Mode A: Bring-your-own notebook](#mode-a-bring-your-own-notebook).
--   **`mode`: `"fresh"`** (folder has no MLflow notebook): follow
-    [Mode B: Fresh folder](#mode-b-fresh-folder).
+        For `mode: "existing"`, read `<PROJECT_ID>` (and `<REGISTRY_PROJECT_ID>`
+        if different) from the notebook's URIs rather than asking the user (only
+        ask if absent from both the prompt and the notebook).
 
-If the user explicitly asks for a new notebook inside an `"existing"` folder,
-follow Mode B and write to a new file name; you MUST NOT overwrite an existing
-notebook.
+2.  **Mandatory MLflow API pre-check (before `.venv`, resource creation, or
+    notebook edits):** Probe `mlflow.googleapis.com` directly for `<PROJECT_ID>`
+    (and `<REGISTRY_PROJECT_ID>` if different); do **not** use
+    `gcloud services list` (fails if `serviceusage.googleapis.com` is disabled):
+
+    ```bash
+    TOKEN="$(gcloud auth application-default print-access-token 2>/dev/null || gcloud auth print-access-token)"
+    printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | \
+      curl -sS -K - -w "\nHTTP_STATUS:%{http_code}\n" \
+        -H "x-goog-user-project: <PROJECT_ID>" \
+        "https://mlflow.googleapis.com/v1alpha/projects/<PROJECT_ID>/locations"
+    ```
+
+    -   **`HTTP_STATUS:200`**: enabled — continue (and validate `<LOCATION>`
+        against the returned `locations` list).
+    -   **`SERVICE_DISABLED` for `mlflow.googleapis.com`** (only when
+        `ErrorInfo.metadata.consumer` matches `<PROJECT_ID>`'s project number):
+        **tell the user and STOP — do NOT run following steps or enable the
+        API**. Instruct them to run
+        `gcloud services enable mlflow.googleapis.com --project=<PROJECT_ID>`
+        once allowlisted (`gcloud organizations list`; see
+        [Private Preview access errors](#private-preview-access-errors)).
+    -   **`USER_PROJECT_DENIED`**: do **not** retry without
+        `x-goog-user-project` (that bills the OAuth client's project and can
+        misleadingly return `SERVICE_DISABLED`). Stop and point the user to
+        `roles/serviceusage.serviceUsageConsumer` (`serviceusage.services.use`,
+        which `roles/mlflow.*` do not include).
+    -   **Token failure or other `401`/`403`**: report the auth/IAM error and
+        stop (do not treat it as `mlflow.googleapis.com` disabled).
+
+3.  **Route notebook requests by `mode`:**
+
+    -   **`"existing"`**: follow
+        [Mode A: Bring-your-own notebook](#mode-a-bring-your-own-notebook)
+        (unless the user explicitly asks for a new notebook — then follow Mode B
+        with a new file name; MUST NOT overwrite an existing notebook).
+    -   **`"fresh"`**: follow [Mode B: Fresh folder](#mode-b-fresh-folder).
 
 ## Mode A: Bring-your-own notebook
 
@@ -71,10 +110,10 @@ The user's notebook is the source of truth. Make it run; do NOT rewrite it.
 -   **MUST NOT generate a new notebook** unless the user asks for one. You may
     offer one at the end, then stop.
 -   **MUST NOT ask for the MLflow project, location, namespace, registry, or
-    URIs.** The notebook already carries its own MLflow configuration; asking
-    again invites a second, conflicting `set_tracking_uri`. Only ask for them if
-    `sets_tracking_uri` / `sets_registry_uri` is `false` *and* the user asks for
-    help wiring MLflow.
+    URIs.** The notebook already carries its own configuration; read
+    `<PROJECT_ID>` from it for Step 0.2 and only ask if absent from both the
+    prompt and notebook (or if `sets_tracking_uri` / `sets_registry_uri` is
+    `false` and the user asks for help wiring MLflow).
 -   **MUST NOT edit the notebook** unless the user asks. If something needs to
     change (for example `installs_managed_mlflow_plugin` is `false`, or a
     package in `imported_packages_not_in_pip_cells` is missing from its `%pip`
@@ -149,9 +188,15 @@ First, choose the `new_notebook.py --template` that matches the user's prompt:
 Ask the user for:
 
 -   **Project ID** (`<PROJECT_ID>`)
--   **Location** (`<LOCATION>`, for example `us-central1`)
+-   **Location** (`<LOCATION>`, validated against the `locations` returned by
+    Step 0.2)
 -   **Namespace ID** (`<NAMESPACE_ID>`)
 -   **Registry ID** (`<REGISTRY_ID>`)
+
+If the user needs a new namespace or registry, follow
+[references/create_resources.md](references/create_resources.md) first; run the
+Step 0.2 API pre-check on any newly provided `<PROJECT_ID>` or
+`<REGISTRY_PROJECT_ID>` before proceeding.
 
 Construct the tracking and registry URIs from those inputs using the format
 below (and let `new_notebook.py` build and validate them):
@@ -403,68 +448,34 @@ skills within this scope only:
     `subnetwork_uri`. For Spark SQL/DataFrame patterns, BigLake/BigQuery
     connectors, or non-MLflow Spark jobs, defer to `@skill:gcp-spark`.
 
-## Safeguards Built Into `setup_venv.sh`
+## Platform Notes & `setup_venv.sh` Safeguards
 
-Do NOT bypass `setup_venv.sh` by hand; it prevents common local environment
-failures:
-
--   **`uv venv --seed`**: a plain `uv venv` omits `pip`, causing `%pip install`
-    to fail with `.venv/bin/python: No module named pip`. The script also
-    repairs an existing pip-less `.venv`.
--   **Python 3.13 by default**: matches Managed Spark serverless runtime `4.0`
-    executors (`3.12` for runtime `3.0`). `@pandas_udf` fails when local and
-    executor Python minor versions differ. `--python-preference managed` ensures
-    Linux and macOS download the exact CPython version rather than picking up
-    mismatched OS, Homebrew, or Xcode interpreters.
--   **Never `/bin/python3 -m pip install ...`**: system Python on Linux and
-    Homebrew Python on macOS are externally managed (PEP 668), and macOS
-    `/usr/bin/python3` is the Xcode stub. Always select the `.venv` kernel.
--   **Stdlib-shadowing check**: refuses `<PROJECT_DIR>` directories containing
-    top-level `<module>.py` or `<module>/__init__.py` entries that shadow Python
-    standard-library modules (such as `calendar` or `logging`), and `cd`s into
-    `<PROJECT_DIR>` before invoking Python.
--   **macOS `libomp` check for `xgboost`**: macOS `xgboost` wheels link
-    `@rpath/libomp.dylib` (`/opt/homebrew/opt/libomp/lib` on Apple Silicon) and
-    do not bundle OpenMP. When `xgboost` is installed in `.venv` on macOS,
-    `setup_venv.sh` verifies `import xgboost` and runs `brew install libomp` if
-    Homebrew is already installed (`/opt/homebrew/bin/brew`,
-    `/usr/local/bin/brew`, or on `PATH`). It never installs Homebrew silently.
-
-## Platform Notes (macOS vs. Remote Linux & `libomp`)
-
-`.venv`, Jupyter kernelspecs, and Application Default Credentials (ADC) exist
-**only on the machine that created them** — MUST NOT copy or sync `.venv` across
-machines, and confirm `uname -s` matches where the user opens VS Code. For macOS
-vs. Remote Linux differences (`uv`, kernelspec paths, Remote-SSH, ADC,
-subnetwork errors) and macOS Homebrew / `libomp` fallbacks when `xgboost` fails
-to import, see [references/platform_setup.md](references/platform_setup.md).
+Do NOT bypass `setup_venv.sh` by hand. `.venv`, Jupyter kernelspecs, and ADC
+exist **only on the machine that created them** — MUST NOT copy or sync `.venv`
+across machines, and confirm `uname -s` matches where the user opens VS Code.
+See [references/platform_setup.md](references/platform_setup.md) for
+`setup_venv.sh` safeguards, macOS vs. Remote Linux details, and `libomp`
+fallbacks.
 
 ## Private Preview access errors
 
 Managed Service for MLflow is in Private Preview: only allowlisted Google Cloud
-organizations or projects can enable `mlflow.googleapis.com`. If you hit one of
-the errors below, stop: do NOT retry, enable APIs yourself, invent URIs, or
-rewrite or regenerate the notebook to work around it. Tell the user what the
-error means instead:
+organizations or projects can enable `mlflow.googleapis.com`. On the errors
+below, stop: do NOT retry, enable APIs yourself, invent URIs, or rewrite the
+notebook. Explain the cause instead:
 
 -   **`SERVICE_DISABLED`, or "MLflow API has not been used in project ... before
-    or it is disabled"** (the plugin's `GcpMlflowApiError` prints only this
-    message, without `SERVICE_DISABLED`): the API isn't enabled in the project.
-    They can enable it with
-    `gcloud services enable mlflow.googleapis.com --project=<PROJECT_ID>`. Point
-    them to `gcloud`, not the Console link in the error: Private Preview APIs
-    don't show up in the Console API Library.
--   **Enabling fails with `PERMISSION_DENIED`** (for example "Permission denied
-    to enable service [mlflow.googleapis.com]"): either their organization or
-    project doesn't have Private Preview access yet, and they can ask their
-    Google Cloud contact for it, or they lack `serviceusage.services.enable` on
-    the project (for example through `roles/serviceusage.serviceUsageAdmin`) and
-    need a project admin.
+    or it is disabled"** (`GcpMlflowApiError` may omit `SERVICE_DISABLED`): run
+    `gcloud services enable mlflow.googleapis.com --project=<PROJECT_ID>` (not
+    the Console link; Private Preview APIs don't appear in the Console Library).
+-   **`PERMISSION_DENIED` when enabling** ("Permission denied to enable service
+    [mlflow.googleapis.com]"): the org/project lacks Private Preview
+    allowlisting (contact their Google Cloud representative) or the caller lacks
+    `serviceusage.services.enable` (`roles/serviceusage.serviceUsageAdmin`).
 
-A `401` or `403` after the project has already worked, or one that names a
-missing IAM permission or role (for example an `mlflow.googleapis.com/...`
-permission or `roles/serviceusage.serviceUsageConsumer`), is an ADC or IAM
-problem, not missing preview access (see the ADC note in
+A `401`/`403` after the project has worked, or naming an IAM permission/role
+(e.g., `mlflow.googleapis.com/...`, `roles/serviceusage.serviceUsageConsumer`),
+is an ADC or IAM issue, not missing preview access (see
 [references/platform_setup.md](references/platform_setup.md)).
 
 ## Verify
@@ -475,17 +486,14 @@ cd <PROJECT_DIR>
 .venv/bin/python -c "import mlflow, google.auth; print(mlflow.__version__)"  # also import workload packages such as xgboost when installed
 ```
 
-**Pass/fail criteria:** `setup_venv.sh` exits `0` and prints the `pip`,
-`ipykernel`, `mlflow`, and (when installed) `xgboost` versions plus the existing
-`kernel.json` path; the JSON validation prints `valid JSON`; and the import
-check prints version strings without errors. If any check exits non-zero, fix
-the reported error and rerun.
+**Pass/fail criteria:** `setup_venv.sh` exits `0` and prints `pip`, `ipykernel`,
+`mlflow`, and workload package versions plus the `kernel.json` path; JSON
+validation prints `valid JSON`; and imports succeed. Fix any failure and rerun.
 
-Hand off to the user with three steps:
+Hand off to the user:
 
-1.  Run `gcloud auth application-default login` once **on the machine that runs
-    the kernel** (add `--no-launch-browser` on a remote Linux host without a
-    local browser).
-2.  Open the notebook in VS Code (via Remote-SSH if `.venv` lives on a remote
-    Linux host) and select the kernel by its display name if not auto-selected.
+1.  Run `gcloud auth application-default login` once on the kernel host (add
+    `--no-launch-browser` on headless Linux).
+2.  Open the notebook in VS Code (via Remote-SSH if on remote Linux) and select
+    the kernel by display name if not auto-selected.
 3.  Restart the kernel after running the install cell for the first time.

@@ -1,5 +1,32 @@
 # Platform Setup and Troubleshooting
 
+## Safeguards Built Into `setup_venv.sh`
+
+Do NOT bypass `setup_venv.sh` by hand; it prevents common local environment
+failures:
+
+-   **`uv venv --seed`**: a plain `uv venv` omits `pip`, causing `%pip install`
+    to fail with `.venv/bin/python: No module named pip`. The script also
+    repairs an existing pip-less `.venv`.
+-   **Python 3.13 by default**: matches Managed Spark serverless runtime `4.0`
+    executors (`3.12` for runtime `3.0`). `@pandas_udf` fails when local and
+    executor Python minor versions differ. `--python-preference managed` ensures
+    Linux and macOS download the exact CPython version rather than picking up
+    mismatched OS, Homebrew, or Xcode interpreters.
+-   **Never `/bin/python3 -m pip install ...`**: system Python on Linux and
+    Homebrew Python on macOS are externally managed (PEP 668), and macOS
+    `/usr/bin/python3` is the Xcode stub. Always select the `.venv` kernel.
+-   **Stdlib-shadowing check**: refuses `<PROJECT_DIR>` directories containing
+    top-level `<module>.py` or `<module>/__init__.py` entries that shadow Python
+    standard-library modules (such as `calendar` or `logging`), and `cd`s into
+    `<PROJECT_DIR>` before invoking Python.
+-   **macOS `libomp` check for `xgboost`**: macOS `xgboost` wheels link
+    `@rpath/libomp.dylib` (`/opt/homebrew/opt/libomp/lib` on Apple Silicon) and
+    do not bundle OpenMP. When `xgboost` is installed in `.venv` on macOS,
+    `setup_venv.sh` verifies `import xgboost` and runs `brew install libomp` if
+    Homebrew is already installed (`/opt/homebrew/bin/brew`,
+    `/usr/local/bin/brew`, or on `PATH`). It never installs Homebrew silently.
+
 ## macOS vs. Remote Linux Host (SSH / Cloud Workstation)
 
 The skill runs on both macOS and Linux, but `.venv`, the Jupyter kernelspec, and
