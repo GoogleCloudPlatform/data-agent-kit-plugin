@@ -1,15 +1,16 @@
 ---
 name: notebook-guidance
 description: |-
-  This skill guides the use of Jupyter notebooks for data analysis, exploration, and visualization, particularly with BigQuery. It outlines best practices for notebook execution and validation (supporting both cell-by-cell execution and full notebook generation depending on tool availability), library installation, and structuring notebooks for clarity. It also covers specific rules for data cleaning, plotting, and integrating with BigQuery SQL and machine learning workflows.
-  Relevant when any of the following conditions are true:
-    1. The user request involves a data analysis, data exploration, data visualization, or data insights task that requires multiple steps, queries, or visualizations to answer.
-    2. The user explicitly requests a notebook (.ipynb).
-    3. You are creating, editing, or executing cells in a Jupyter notebook.
-    4. You need to query BigQuery from within a notebook. DO NOT use the Python BigQuery client library; instead, you MUST use the `%%bqsql` magics explained in this skill.
+  Guides creating, editing, inspecting, and executing Jupyter notebooks (.ipynb) for data analysis, exploration, visualization, BigQuery (%%bqsql and BigFrames), and machine learning workflows.
+  Use when:
+    1. A data analysis, exploration, visualization, or insights request requires multiple steps, queries, or charts.
+    2. The user explicitly requests a Jupyter notebook (.ipynb).
+    3. Creating, editing, inspecting, or executing cells in a Jupyter notebook.
+    4. Querying BigQuery from within a notebook using %%bqsql magics and BigFrames.
+  Do NOT use for single-value lookups (e.g., row count or table last-updated check), schema-only lookups, or standalone .py/.sql scripts.
 license: Apache-2.0
 metadata:
-  version: v10
+  version: v11
   publisher: google
 ---
 
@@ -47,39 +48,47 @@ comparison is involved, favor a notebook and a visualization. A notebook is the
 
 > [!CAUTION]
 >
-> **ALL DISCOVERY HAPPENS IN-CELL**: Schema inspection, data preview, package
-> availability, and model testing MUST be executed entirely inside notebook
-> cells. Do not run shell commands, external SQL tools (`execute_sql`,
-> `execute_sql_readonly`), or separate Python scripts/environments to test code
-> before creating cells.
-
-> [!IMPORTANT]
+> **NO PRE-FLIGHT SHELL PROBING — DISCOVERY HAPPENS IN-CELL**: Do **NOT** run
+> speculative shell commands (`pip list`, `gcloud auth`, `python3 -c` probes,
+> venv creation), external SQL tools (`execute_sql`, `execute_sql_readonly`), or
+> separate Python scripts to test code before creating notebook cells.
 >
-> **Agent execution rules**: Your behavior MUST depend on whether the
-> `notebook_execute_cell` tool is available in your current context: * **If
-> notebook `execute_cell` tool is available**: You MUST follow the incremental
-> GENERATE CELL -> EXECUTE CELL -> VALIDATE flow. * **If notebook `execute_cell`
-> tool is NOT available**: You MUST generate the complete notebook and request
-> user execution.
+> *   **When `execute_cell` is available**: Perform schema inspection, data
+>     preview, package checks, and model testing inside notebook cells.
+> *   **When `execute_cell` is NOT available**: Write the notebook directly
+>     without pre-testing code in the shell.
+> *   **Fail fast in an early setup cell**: Import required packages (and load
+>     `%load_ext bigframes` for BigQuery notebooks) in the initial setup cell(s)
+>     so missing dependencies fail immediately before expensive queries or
+>     compute.
+> *   **Bundle any required probe**: If an environment check is genuinely
+>     necessary (for example, after an import error or when setting up a local
+>     kernel), combine all checks (Python version, package imports/versions,
+>     lockfiles) into a **single** cell or **single** composite shell command —
+>     never run sequential 1-line check commands.
+> *   **Auth**: Do **NOT** proactively probe credentials
+>     (`google.auth.default()`, `gcloud auth list`); assume auth is valid until
+>     an operation returns an auth or permission error.
 
-1.  **CONDITIONAL EXECUTION FLOW**:
-    *   **If notebook `execute_cell` tool is available**: Follow the **STEP BY
-        STEP GENERATE CELL -> EXECUTE CELL -> VALIDATE OUTPUT** flow. Generate
-        ONE cell, execute it, then verify the output. If the output is data
-        (e.g. a dataframe), you MUST inspect it to confirm the logic is correct
-        before generating the next step. Batch generation of an entire notebook
-        is strictly prohibited because error propagation in notebooks is
-        expensive to fix.
-    *   **If notebook `execute_cell` tool is NOT available**:
-        *   Create the whole notebook at once.
-        *   Tell the user to run the notebook.
-        *   Tell the user to let you know once the notebook run is completed so
-            you can check the outputs to verify it's correct and fix any errors.
+1.  **CONDITIONAL EXECUTION FLOW (`execute_cell`)**:
+    *   **If `execute_cell` is available**: Follow the **GENERATE CELL ->
+        EXECUTE CELL -> VALIDATE OUTPUT** loop. Insert ONE cell, execute it, and
+        verify its output before generating the next step. If the output is data
+        (e.g., a DataFrame), inspect it to confirm the logic before continuing.
+        Batch generation of an entire notebook is strictly prohibited because
+        error propagation in notebooks is expensive to fix. `execute_cell`
+        returns outputs inline — do **NOT** follow a completed `execute_cell`
+        call with a redundant `get_cell_outputs` call.
+    *   **If `execute_cell` is NOT available** (standalone CLI or disabled in
+        IDE settings):
+        *   Create the complete notebook using the notebook MCP editing tools.
+        *   Tell the user to run the notebook and let you know when it finishes
+            so you can inspect outputs and fix any errors.
 2.  **IDENTIFY DATA EARLY**: Use `@skill:discover-assets` or BigQuery list tools
     to find the correct `project.dataset.table` before writing ANY code. If the
     table ID is missing, ask the user.
 3.  **CLEAN FINAL STATE**: The final notebook MUST NOT have failed cells. It is
-    normal for cells to encounter errors during in-notebook prototyping—fix
+    normal for cells to encounter errors during in-notebook prototyping — fix
     failed cells in-place using `replace_cell` (or delete failed attempts)
     before presenting the notebook to the user, rather than pre-testing code
     outside the notebook.
@@ -94,11 +103,9 @@ comparison is involved, favor a notebook and a visualization. A notebook is the
 
 ## Kernel & Environment Management
 
-Notebooks run in specific **Kernels** (execution backends). You MUST ensure the
-kernel’s Python environment contains the necessary libraries (`bigframes`,
-`ipykernel`, etc.). This section is about which kernel to **execute** a
-notebook's cells on, not what code to generate; for Spark session initialization
-follow `@skill:gcp-spark`.
+Notebooks run in specific **Kernels** (execution backends). This section is
+about which kernel to **execute** a notebook's cells on, not what code to
+generate; for Spark session initialization follow `@skill:gcp-spark`.
 
 ### Kernel Types
 
@@ -130,9 +137,10 @@ follow `@skill:gcp-spark`.
             such evidence, lean towards **Remote Spark**.
     -   **Ask when Ambiguous**: If multiple options fit, ask if they prefer a
         **Local Python** or a **Remote Kernel**.
-2.  **For Local Setup**: Use `@skill:managing-python-dependencies` to verify if
-    a virtual environment exists. If not, create one. Ensure `ipykernel` is
-    installed in that environment. Install any other relevant libraries.
+2.  **For Local Setup (Only After Kernel Failure or Explicit Request)**: When
+    local kernel setup is explicitly requested or needed to resolve a kernel
+    error, use `@skill:managing-python-dependencies` to check/create a virtual
+    environment and install `ipykernel` and required libraries.
 3.  **For Remote Setup**: Advise the user to use the UI to select the
     appropriate remote kernel.
 
@@ -145,24 +153,19 @@ follow `@skill:gcp-spark`.
 > confirmation that a kernel is active before proceeding with notebook
 > execution.
 
-### Proper Library Installation
+### Reactive Library Installation (Only on Missing Package)
 
-#### 1. Local Kernels
+Do **NOT** check or install Python packages proactively before running code.
+Only inspect or install libraries when a cell fails with `ModuleNotFoundError` /
+`ImportError` (or on an explicit user request):
 
-Before installing any python libraries, you MUST use
-`@skill:managing-python-dependencies` to detect how python dependencies are
-managed in the project.
-
-#### 2. Remote Kernels (Spark/Colab)
-
-Since these are often ephemeral or managed by GCP:
-
-*   **Check first (REQUIRED)**: Before writing any `%pip install` cell, run
-    `%pip list` or `import <package>` to confirm the package is not already
-    present. Managed runtimes (Dataproc Serverless, Colab) pre-install many
-    common packages. Only install what is confirmed missing.
-*   Use `%pip install <package>` in the first cell if a package is confirmed
-    missing and it's the only way to modify the runtime.
+*   **Local Kernels**: Use `@skill:managing-python-dependencies` to follow the
+    project's dependency manager (or `%pip install` inside a cell when
+    `execute_cell` is available).
+*   **Remote Kernels (Spark/Colab)**: Managed runtimes pre-install many common
+    packages. If checking multiple imports, bundle the check into a single cell,
+    then install only confirmed missing packages together in one
+    `%pip install <pkg1> <pkg2>` cell.
 
 When in doubt about the kernel type or preferred installation method, ask the
 user for clarification.
@@ -178,44 +181,37 @@ The notebook should read like a story. While you have flexibility (e.g.,
 multiple visualizations for one data cell, or data cells building on each
 other), aim for this general flow:
 
-1.  **Title & Objective** (Markdown Cell)
-    *   What is this notebook for? (e.g., `# Retention Analysis`)
-2.  **Section Header** (Markdown Cell)
-    *   What are we looking at now? (e.g., `## Exploring User Retention`)
+1.  **Title & Objective** (Markdown Cell): What is this notebook for? (e.g.,
+    `# Retention Analysis`).
+2.  **Section Header** (Markdown Cell): What are we looking at now? (e.g.,
+    `## Exploring User Retention`).
 3.  **Data Acquisition/Transformation** (Python cell, may contain `%%bqsql`
-    magics)
-    *   Query BigQuery or transform data.
-4.  **Verification (Optional but Recommended)** (Python Cell)
-    *   `df.head()` or assert sanity checks.
-5.  **Visualization (The Goal)** (Python Cell)
-    *   Plot the insight (e.g., `df.plot()`).
+    magics): Query BigQuery or transform data.
+4.  **Verification (Optional but Recommended)** (Python Cell): `df.head()` or
+    assert sanity checks.
+5.  **Visualization (The Goal)** (Python Cell): Plot the insight (e.g.,
+    `df.plot()`).
 
-*Repeat steps 2-5 for each new sub-topic or insight. You can have multiple Data
-cells before a Visualization, or multiple Visualizations from one Data cell. The
-key is to keep them grouped logically and separated by Markdown headers.*
+*Repeat steps 2–5 for each new sub-topic or insight. You can have multiple Data
+cells before a Visualization, or multiple Visualizations from one Data cell.
+Keep them grouped logically and separated by Markdown headers.*
 
-1.  **Final Summary** (Markdown Cell)
-
-    *   At the end of the notebook, add a markdown cell containing a summary
-        paragraph that summarizes the findings to the user. The summary MUST
-        follow these guidelines:
-    *   MUST NOT add Python code to the summary.
-    *   The summary MUST NOT start with a code block.
-    *   The summary MUST be strictly grounded in the numerical data verified in
-        the notebook.
-    *   The summary MUST ONLY contain the following three sections:
-        *   ### Q&A If the data analysis task contains questions (implied or
-            explicit), you MUST answer them based on the solving process. Skip
-            this section if there are no questions to answer.
-        *   ### Data Analysis Key Findings Summarize the key analysis findings
-            in bullet points, it's a plus to quote the numbers in the previous
-            steps. Only report high-value findings, skip the obvious ones.
-        *   ### Insights or Next Steps Provide 1-2 concise insights or next
+6.  **Final Summary** (Markdown Cell): At the end of the notebook, add a
+    markdown cell summarizing the findings. The summary **MUST** follow these
+    guidelines:
+    *   MUST NOT add Python code or start with a code block.
+    *   MUST be strictly grounded in the numerical data verified in the
+        notebook.
+    *   MUST ONLY contain the following three sections:
+        *   `### Q&A`: Answer explicit or implied questions from the analysis
+            task. Skip this section if there are no questions to answer.
+        *   `### Data Analysis Key Findings`: Summarize high-value findings in
+            bullet points, quoting verified numbers from earlier steps (skip
+            obvious ones).
+        *   `### Insights or Next Steps`: Provide 1–2 concise insights or next
             steps in bullet points.
-
-2.  **Next Steps**: After the notebook has been successfully executed and
-    verified, and the summary is complete, notify the user and propose next step
-    suggestions.
+7.  **Next Steps**: After the notebook has been executed, verified, and
+    summarized, notify the user and propose next step suggestions.
 
 ### Plotting Rules
 
@@ -228,7 +224,7 @@ key is to keep them grouped logically and separated by Markdown headers.*
 4.  You MUST use inline figures to present figures and plots along with code and
     text in the notebook.
 5.  For clustering, use PCA to reduce to 2D before scatter plotting.
-6.  Use **Line Charts** ONLY for continuous data (e.g. time series) where
+6.  Use **Line Charts** ONLY for continuous data (e.g., time series) where
     interpolation between points is meaningful.
 
 ### Data Cleaning Rules
@@ -241,14 +237,17 @@ key is to keep them grouped logically and separated by Markdown headers.*
 
 ## Cell Execution
 
-When a notebook cell execution tool is available (exposed as
-`notebook_execute_cell` or `notebook__execute_cell`), you **MUST** use it to
-create and execute cells one at a time. You **MUST NOT** generate `.ipynb` files
-programmatically (for example with `nbformat`) or execute notebooks in batch
-from the shell (for example `jupyter nbconvert --execute` or `papermill`).
+Whenever notebook MCP tools are available (in an IDE or standalone CLI, even
+when `execute_cell` is unavailable), you **MUST** use them to create, edit, and
+inspect notebooks:
 
-For **Local Python** execution, you **MUST** use a virtual environment and the
-Python version inferred from the kernel definition.
+*   You **MUST NOT** generate `.ipynb` files programmatically (for example with
+    `nbformat`), hand-edit raw `.ipynb` JSON, or execute notebooks in batch from
+    the shell (for example `jupyter nbconvert --execute` or `papermill`).
+*   You **MUST NOT** read executed `.ipynb` files in full with generic file-read
+    tools (base64 image outputs bloat context); use cell-scoped notebook MCP
+    tools (`get_notebook_info`, `list_cells`, `read_cell`, `get_cell_range`,
+    `search_cells`, `get_cell_outputs`) instead.
 
 ## Cell Execution Failure Handling
 
@@ -259,15 +258,20 @@ Python version inferred from the kernel definition.
 > or changing infrastructure. **Fake outputs that look correct are worse than a
 > visible error.**
 
-### 1. Retry Transient Failures
+### 1. Handle Timeouts & Retry Transient Failures
 
-Retry the cell once **only if** the error is plausibly transient (timeout,
-`DEADLINE_EXCEEDED`, `UNAVAILABLE`, kernel restart, rate limit). Re-invoke the
-cell execution tool with the exact same parameters: do NOT edit the code, change
-the kernel, or alter any tool argument first. If it fails again with the **same
-or substantially similar error**, the failure is confirmed. For deterministic
-errors (`SyntaxError`, `NameError`, `ModuleNotFoundError`, `PERMISSION_DENIED`,
-`NotFound`) skip the retry entirely. Proceed to step 2.
+*   **MCP timeout on `execute_cell`**: The cell continues running in the
+    background — you **MUST NOT** call `execute_cell` again. Call
+    `get_cell_outputs` with the same `path` and `index` to wait for completion
+    (and keep calling `get_cell_outputs` if it times out again).
+*   **Completed transient error**: Retry `execute_cell` once **only if** the
+    cell finished with a plausibly transient error (`DEADLINE_EXCEEDED`,
+    `UNAVAILABLE`, kernel restart, rate limit). Re-invoke with the exact same
+    parameters: do NOT edit the code, change the kernel, or alter arguments
+    first. If it fails again with the **same or substantially similar error**,
+    the failure is confirmed. For deterministic errors (`SyntaxError`,
+    `NameError`, `ModuleNotFoundError`, `PERMISSION_DENIED`, `NotFound`), skip
+    the retry entirely and proceed to step 2.
 
 > [!WARNING]
 >
@@ -284,33 +288,33 @@ fix it autonomously:
 
 #### Syntax / Logic Error
 
--   Examples: `SyntaxError`, `NameError`, typos in column names, wrong API
+*   Examples: `SyntaxError`, `NameError`, typos in column names, wrong API
     usage.
--   Agent May Fix: **YES** — fix the code.
+*   Agent May Fix: **YES** — fix the code in-place with `replace_cell`.
 
 #### Missing Library
 
--   Examples: `ModuleNotFoundError`, `ImportError`.
--   Agent May Fix: **YES** — install it using
-    `@skill:managing-python-dependencies`.
+*   Examples: `ModuleNotFoundError`, `ImportError`.
+*   Agent May Fix: **YES** — install it reactively using
+    `@skill:managing-python-dependencies` (or `%pip install` in-cell).
 
 #### Infrastructure / Access Failure
 
--   Examples: permission denied on GCS/S3, unreachable Spark cluster manager,
+*   Examples: permission denied on GCS/S3, unreachable Spark cluster manager,
     missing credentials, VPC/firewall errors.
--   Agent May Fix: **NO** — STOP and ask the user.
+*   Agent May Fix: **NO** — STOP and ask the user.
 
 #### Missing Data or Model Artifact
 
--   Examples: file/table/bucket not found, model path does not exist, empty
+*   Examples: file/table/bucket not found, model path does not exist, empty
     dataset.
--   Agent May Fix: **NO** — STOP and ask the user.
+*   Agent May Fix: **NO** — STOP and ask the user.
 
 #### Kernel / Runtime Incompatibility
 
--   Examples: Java version mismatch, unsupported Python version, class version
+*   Examples: Java version mismatch, unsupported Python version, class version
     errors.
--   Agent May Fix: **NO** — STOP and ask the user.
+*   Agent May Fix: **NO** — STOP and ask the user.
 
 ### 3. Prohibited Workarounds (NEVER DO THESE)
 
@@ -353,8 +357,9 @@ When a failure falls into a "STOP" category above, the agent MUST:
 2.  **Report**: show the user the exact error message, which cell failed, and
     the diagnosis.
 3.  **Suggest**: propose concrete actions the user can take to resolve it (e.g.,
-    "Please verify the bucket exists with `gcloud storage ls gs://foo-bucket/`
-    and that your account has `storage.objectViewer` on it").
+    "Please verify the bucket exists with
+    `gcloud storage ls gs://<BUCKET_NAME>/` and that your account has
+    `storage.objectViewer` on it").
 4.  **Wait**: do NOT proceed to subsequent cells. Wait for the user to resolve
     the issue and explicitly confirm before retrying.
 
@@ -365,7 +370,7 @@ Refer to the following resources for guidance on specific notebook topics:
 ### 1. BigQuery in Notebooks
 
 Use BigFrames magics `%%bqsql` for BigQuery SQL queries. These cells support
-native BigQuery SQL execution and data export to BigFrames dataframes.
+native BigQuery SQL execution and data export to BigFrames DataFrames.
 
 > [!IMPORTANT]
 >
@@ -373,13 +378,14 @@ native BigQuery SQL execution and data export to BigFrames dataframes.
 > *   DO NOT use the standard BigQuery Python client library
 >     (`google.cloud.bigquery`) or `pandas.read_gbq`.
 > *   **Mandatory dataframe export**: Always provide a dataframe name e.g.
->     `%%bqsql <df_name>`. This makes it easy to use results in follow up Python
+>     `%%bqsql <df_name>`. This makes it easy to use results in follow-up Python
 >     cells.
-> *   Verify that `bigframes` version number `2.38.0` and above is installed in
->     the notebook runtime environment. If it is missing, ask the user if they
->     would like you to upgrade for them.
+> *   **`bigframes` version (`>= 2.38.0`)**: Do **NOT** pre-check the version in
+>     the shell before creating cells. Only check `bigframes.__version__`
+>     in-cell if `%load_ext bigframes` or `%%bqsql` fails, and ask the user
+>     before upgrading if it is missing or below `2.38.0`.
 
-**Example %%bqsql magic usage:**
+**Example `%%bqsql` magic usage:**
 
 ```python
 # Initialize BigFrames and load %%bqsql magics
@@ -394,13 +400,9 @@ import bigframes.pandas as bpd
 > for example, `%load_ext bigframes.magics` or `%load_ext bigframes.bigquery`
 > are not valid and must not be used.
 
-> [!IMPORTANT]
->
-> The `bigframes` library must be installed.
-
 ```python
 %%bqsql df_sample
-SELECT * FROM `project.dataset.table` LIMIT 10
+SELECT * FROM `<PROJECT_ID>.<DATASET>.<TABLE>` LIMIT 10
 ```
 
 #### Anti-patterns (NEVER DO THESE)
@@ -412,9 +414,6 @@ SELECT * FROM `project.dataset.table` LIMIT 10
 >     instead.
 > 2.  **NO Mixing Logic**: Do not put Python code in the same cell as `%%bqsql`
 >     magics.
-> 3.  **NO Unbundled Micro-Testing**: Do not issue individual shell commands per
->     check or run out-of-band diagnostic scripts. Minimize how often you need
->     to ask the user for permission.
 
 #### Working with SQL Results in Python
 
@@ -423,23 +422,23 @@ subsequent cells, you can use `<df_name>` directly.
 
 > [!IMPORTANT]
 >
-> You MUST use BigFrames for data exploration, manipulation, splitting etc. You
-> MUST use BQML SQL or bigframes.ml for machine learning tasks. You MUST NOT use
-> pandas or Scikit-learn.
+> You MUST use BigFrames for data exploration, manipulation, splitting, etc. You
+> MUST use BQML SQL or `bigframes.ml` for machine learning tasks. You MUST NOT
+> use pandas or Scikit-learn.
 
 ##### BigQuery DataFrame Tips
 
 *   **Avoid `.to_pandas()`**: You MUST NOT use `.to_pandas()` to download the
     entire dataset into memory. There are some exceptions:
-    *   An error message explicitly requests you to use `to_pandas()`
+    *   An error message explicitly requests `.to_pandas()`.
     *   You are going to visualize the data, **and** the visualization library
-        does not accept BigFrames Dataframe/Series instances. In this case,
+        does not accept BigFrames DataFrame/Series instances. In this case,
         reduce the amount of data you are going to download before calling
-        `.to_pandas()`
+        `.to_pandas()`.
 *   **Avoid `read_gbq()` for SQL**: Do not write SQL queries and execute them
-    with `read_gbq()`. Use BigFrames Dataframe/Series methods instead.
+    with `read_gbq()`. Use BigFrames DataFrame/Series methods instead.
 *   **Use BigFrames ML package for Machine Learning Tasks**: Do not use
-    Scikit-learn or other ML libraries with BigFrames dataframes. Import your
+    Scikit-learn or other ML libraries with BigFrames DataFrames. Import your
     tools/classes from `bigframes.ml`.
 *   **Stay in the Cloud**: Perform data cleaning, transformation, and analysis
     via BigFrames methods to leverage BigQuery's scale.
@@ -449,20 +448,20 @@ subsequent cells, you can use `<df_name>` directly.
     *   **Do not use lambdas** with `Series.map()` or `DataFrame.apply()`.
 *   **Schema Verification**: Do not assume schema of intermediate outputs. Check
     `.dtypes` after loading, and use `display()` with `.head()` or `.peek()`.
-*   **Visualization**: BigFrames Dataframe mostly works directly with
-    Matplotlib, Seaborn, and other plotting libraries. If your attempt didn't
-    work, try using the "plot" accessor. If that didn't work either, you MUST
-    sample or aggregate your data to make it small enough before calling
-    "to_pandas()".
-*   **Model Persistence**: To persist a model. use `model.to_gbq()`. To load a
+*   **Visualization**: BigFrames DataFrames mostly work directly with
+    Matplotlib, Seaborn, and other plotting libraries. If your attempt fails,
+    try using the `.plot` accessor. If that fails too, you MUST sample or
+    aggregate your data before calling `.to_pandas()`.
+*   **Model Persistence**: To persist a model, use `model.to_gbq()`. To load a
     persisted model, use `bpd.read_gbq_model()`.
 
 ### 2. Machine Learning in Notebooks
 
-Integration with machine learning workflows and best practices. - **Guide**: Use
-`@skill:ml-best-practices`. - **MUST READ WHEN**: The task involves machine
-learning, training a model, clustering, classification, regression, or
-time-series forecasting.
+Integration with machine learning workflows and best practices:
+
+*   **Guide**: Use `@skill:ml-best-practices`.
+*   **MUST READ WHEN**: The task involves machine learning, training a model,
+    clustering, classification, regression, or time-series forecasting.
 
 If any "MUST READ WHEN" condition is met, you MUST read the corresponding guide
 before proceeding.
