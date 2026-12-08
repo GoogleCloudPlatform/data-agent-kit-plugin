@@ -1,4 +1,4 @@
-# BI Engine Acceleration Strategy
+# BigQuery BI Engine Acceleration Strategy
 
 Architectural guidelines, eligibility constraints, and remediation workflows for
 accelerating BI dashboard queries using BigQuery BI Engine.
@@ -24,7 +24,7 @@ bottleneck:
 <!-- mdformat off -->
 | Dimension | BigQuery BI Engine | Materialized Views (`CREATE MATERIALIZED VIEW`) | Combined (BI Engine + Materialized View) |
 | :--- | :--- | :--- | :--- |
-| **Primary Goal** | Accelerate BI dashboard queries from tools such as Looker, Data Studio (formerly Looker Studio), or Tableau. | Precompute and store aggregated results (such as `SUM` and `COUNT`) for queries that repeatedly aggregate large base tables. | Accelerate dashboards over a materialized view that pre-joins or pre-aggregates the data, so the same joins are not performed for each query. |
+| **Primary Goal** | Accelerate BI dashboard queries from tools such as Looker, Data Studio (formerly known as Looker Studio), or Tableau. | Precompute and store aggregated results (such as `SUM` and `COUNT`) for queries that repeatedly aggregate large base tables. | Accelerate dashboards over a materialized view that pre-joins or pre-aggregates the data, so the same joins are not performed for each query. |
 | **Mechanism** | In-memory analysis service that caches only the queried parts of columns and partitions. | BigQuery automatically adds incremental base-table changes to the view; smart tuning can reroute eligible base-table queries to it. | The materialized view joins and flattens (or pre-aggregates) the data, and BI Engine accelerates queries to the view. |
 <!-- mdformat on -->
 
@@ -49,7 +49,7 @@ bottleneck:
 *   **Configuring BI Engine Reservations & Preferred Tables:**
     *   Never execute CLI scripts to purchase or mutate BI Engine capacity
         reservations autonomously. Guide the user to configure BI Engine
-        capacity or **Preferred Tables** in the Google Cloud Console under
+        capacity or **Preferred Tables** in the Google Cloud console under
         **BigQuery** > **Administration** > **BI Engine**:
         `https://console.cloud.google.com/bigquery/admin/bi-engine?project={project_id}`
     *   **Preferred Tables:** If a subset of tables is queried more frequently
@@ -111,16 +111,16 @@ When diagnostic telemetry (`bi_engine_statistics`) shows a high rate of
 
 ## 5. Telemetry & Data Retrieval Reference
 
-If the `bigquery-observability` skill is available in your workspace, refer to
+If the `@skill:bigquery-observability` skill is available in your workspace, refer to
 its shared telemetry references for canonical query templates and schema
 dictionaries. All architectural rules, eligibility limits, and remediation
 workflows are self-contained within this guide.
 
 *   **BI Engine Acceleration Usage & Fallback Reasons:** See the
-    `bigquery-observability` skill (`references/job_performance_queries.md`,
+    `@skill:bigquery-observability` skill (`references/job_performance_queries.md`,
     section "BI Engine Acceleration Usage") to query
     `bi_engine_statistics.bi_engine_mode` and
     `UNNEST(bi_engine_statistics.bi_engine_reasons)`.
-*   **Jobs Schema (`bi_engine_statistics`):** See the `bigquery-observability`
+*   **Jobs Schema (`bi_engine_statistics`):** See the `@skill:bigquery-observability`
     skill (`references/schema_compute.md`, section "1. Jobs & Compute Telemetry
     Views") for `INFORMATION_SCHEMA.JOBS` column definitions.

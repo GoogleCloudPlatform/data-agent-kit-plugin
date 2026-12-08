@@ -1,33 +1,19 @@
 ---
 name: gcp-dataflow
-description: >
-  Guides writing, packaging, executing, and troubleshooting Apache Beam
-  pipelines on Dataflow. Use when creating new pipelines, configuring Flex
-  Templates, or analyzing performance of Dataflow jobs. Capabilities include
-  Java/Python/Go setup, Cloud Build integration, and deep diagnostic analysis
-  of job health and autoscaling.
+description: >-
+  Dataflow (Apache Beam) pipelines, templates, and job
+  diagnostics/troubleshooting (batch or streaming). Moves data between Pub/Sub,
+  Kafka, BigQuery, Spanner, Bigtable, SQL databases, Splunk, Datadog,
+  Elasticsearch, and GCS files (Avro, Parquet, CSV, JSON). ML
+  inference/embeddings (PyTorch, TensorFlow, Hugging Face).
 
-  Use when:
-  - Creating an Apache Beam Dataflow pipeline.
-  - Creating a Google Dataflow Flex Template.
-  - Using an existing Google Dataflow Template.
-  - Debugging Dataflow pipeline
-  - Troubleshooting Dataflow pipeline
-  - Analyzing Performance of Dataflow pipeline.
-
-  Key capabilities: Java/Python/Go project setup, Flex Templates (with
-  Cloud Build), and diagnostics for streaming job health, bottlenecks,
-  and autoscaling.
-
-  Do NOT use for:
-  - General GCP resource management unrelated to Dataflow.
-  - Issues with other GCP services (e.g., GCE, GCS, BigQuery) unless directly
-    impacting Dataflow pipeline execution.
-  - Pipeline technologies other than Apache Beam on Dataflow.
-
+  Also: MongoDB, Firestore, Datastream, and CDC sources; TFRecord files; custom
+  Python/Java/Go transforms, external API lookups, and cross-system joins;
+  compacting or reshaping files; Classic/Flex Templates; and streaming job
+  health, bottlenecks, and autoscaling analysis.
 license: Apache-2.0
 metadata:
-  version: v6
+  version: v8
   publisher: google
 ---
 
@@ -39,10 +25,15 @@ Use this section when implementing Dataflow pipeline logic using Apache Beam.
 
 ### Check if existing Google Dataflow Template exists
 
-Google provides a variety of pre-built, open source Dataflow templates that can
-be used for common scenarios. Before implementing a pipeline from scratch, you
-MUST follow the steps below to check whether a Dataflow template for the
-pipeline logic you need to implement already exists.
+Google provides pre-built, open source Dataflow templates for standard
+source-to-sink data movement, replication, and simple ETL (e.g., copying,
+streaming, or syncing data between GCS, Pub/Sub, BigQuery, Spanner, Kafka, or
+databases, with at most lightweight UDF transforms). Check for a matching
+template when the user asks for one or when the pipeline fits one of these
+standard patterns. For pipelines that need custom logic, models, or transforms,
+go straight to **Create a new pipeline from scratch**.
+
+When checking for a Google-provided template, follow the steps below:
 
 -   **Step 1: Check for a matching Google Dataflow Template**
 
@@ -74,10 +65,11 @@ scratch.
 
 -   If the user doesn't say explicitly which language (Java, Python, Go) shall
     be used to write the pipeline, you MUST confirm the language.
--   Determine which version of Beam SDK should be used by searching for the most
-    recently released version of Apache Beam, unless the user already uses a
-    particular version.
-    -   **Action**: Run a web search for the latest Apache Beam SDK release.
+-   Use the latest stable Apache Beam release unless the user asks for a
+    specific version. Look it up instead of relying on memory by checking
+    `<release>` in
+    `https://repo.maven.apache.org/maven2/org/apache/beam/beam-sdks-java-core/maven-metadata.xml`
+    (all Beam SDKs share the same release version).
 -   YOU MUST use same version of Apache Beam consistently throughout the project
     in Dockerfiles, `requirements.txt`, and other similar files where versions
     are specified.
@@ -97,6 +89,13 @@ Use this section when configuring a Dataflow Java pipeline project using gradle.
         `logback-classic`, etc.) to exactly match the major/minor version of the
         resolved `slf4j-api`.
 
+### Machine Learning Inference with RunInference
+
+When building pipelines that run ML inferences, you **MUST** use the Beam
+RunInference API and you must refer to [beam_ml_framework.md][beam-ml-framework]
+for more information. For inference on GPUs (authoring, packaging or
+troubleshooting), also read [accelerators.md][accelerators].
+
 ### Packaging a pipeline as a Flex Template
 
 Use this section to package pipeline code as a Flex template.
@@ -110,19 +109,25 @@ Follow the steps below:
 
 -   **Provide Instructions**: Provide instructions on rebuilding and running
     Flex Templates to the user in walkthrough.
--   **Use Single Docker Image for Python pipelines**: For Python Flex Templates,
-    it is better to use a single image for the template launcher image and for
-    the worker runtime environment (`--sdk_container_image`). Does the Python
-    pipeline require extra dependencies (e.g., using `--requirements_file`,
-    `--setup_file`, or `--extra_package`)? If so, **YOU MUST recommend the**
-    **Single Docker Image Configuration** for the Flex Template. See
-    [python_flex_template_reference.md][py-flex-ref] for details.
+-   **Use recommended Flex Template Configurations for Python pipelines**: For
+    Python pipelines it is best to use same launch environment for launching the
+    pipeline as running the pipeline. **YOU MUST recommend a Flex Template
+    Configuration** that is appropriate for the use case from
+    [python_flex_template_reference.md][py-flex-ref].
 -   **Prefer Cloud Build over Local Docker**:
     -   Do NOT assume local Docker availability on the workspace machine.
     -   **Action**: Suggest and provide `cloudbuild.yaml` out-of-the-box for
         building and pushing images unless local setup is explicitly requested.
+    -   Set `options: { workerRelease: regular }` in `cloudbuild.yaml` so Cloud
+        Build can unpack zstd-compressed layers in recent Beam SDK and Flex
+        Template launcher base images (avoiding
+        `archive/tar: invalid tar header` on the default `legacy` worker).
     -   When building images with Cloud Build in the background you MUST provide
         the link where the user can monitor the long-running operation.
+-   **Use High-CPU Workers**: When building large Docker Images via Cloud Build,
+    use high-cpu worker machine types to reduce image build times. Apply this to
+    template launcher VMs as well. For example (gcloud):
+    `--launcher-machine-type=n1-standard-8`.
 -   **Providing SSL certificates and Secrets to Workers**:
     -   If certificates or keys are stored in Secret Manager, **NEVER** bake
         them into the Docker image layers. Instead, retrieve them dynamically at
@@ -131,6 +136,24 @@ Follow the steps below:
         `/tmp` only if physical file paths are strictly required). Ensure the
         Dataflow Worker Service Account has the
         `roles/secretmanager.secretAccessor` role.
+
+### Reference documentation
+
+-   When referencing Apache Beam API documentation such as Javadoc or PyDoc, you
+    MUST always use the current (latest) version of the documentation, or the
+    version you are using in the project. For example, current Beam Javadoc URL
+    includes the following: `beam.apache.org/releases/javadoc/current/` and
+    current Beam PyDoc URL includes `beam.apache.org/releases/pydoc/current/`.
+
+### Find Smart Ways to Iterate Incrementally
+
+-   **Test Mode**: To reduce the feedback loop, offer the user to implement a
+    `--test_mode` pipeline option (accepting strings like `"True"` for Flex
+    Templates, since Flex Templates don't support Boolean parameters). In test
+    mode, instead of sources and sinks, use `beam.Create` with Fake data and log
+    outputs using `beam.LogElements` at the warning level.
+-   **Monitor Logs**: Proactively monitor Cloud Logging to check the status of
+    running pipelines.
 
 ## Configuring Google-provided templates
 
@@ -282,9 +305,9 @@ pipeline).
 
 1.  **Construct Launch Command**: Draft the full launch command based on the
     pipeline type (e.g., `gcloud dataflow flex-template run` or
-    `python main.py --runner=DataflowRunner`). Ensure workers default to private
-    IP configuration unless specified otherwise, and verify target project
-    permissions.
+    `python main.py --runner=DataflowRunner`). When launching a Google-provided
+    template, ensure workers default to private IP configuration unless
+    specified otherwise. Verify target project permissions.
 2.  **Mandatory Pre-Launch Confirmation**: Present the *entire* drafted command
     to the user at once. Explain the purpose of all parameters (including
     experimental flags) and allow the user to review and correct the command as
@@ -420,3 +443,5 @@ Use this section to monitor the progress of a running Dataflow job.
 [bottlenecks-context]: references/bottlenecks_and_parallelism_context.md
 [autoscaling-analysis-link]: references/streaming_horizontal_autoscaling_analysis.md
 [reporting-findings]: references/reporting_findings.md
+[beam-ml-framework]: references/beam_ml_framework.md
+[accelerators]: references/accelerators.md
