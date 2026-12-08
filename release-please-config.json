@@ -48,11 +48,6 @@
           "type": "json",
           "path": "mcp/package.json",
           "jsonpath": "$.version"
-        },
-        {
-          "type": "json",
-          "path": "package.json",
-          "jsonpath": "$.version"
         }
       ]
     }

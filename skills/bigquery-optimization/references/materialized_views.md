@@ -98,13 +98,13 @@ If many views are considered, the list might be incomplete.
 
 ## Telemetry & Data Retrieval Reference
 
-If the `bigquery-observability` skill is available in your workspace, refer to
+If the `@skill:bigquery-observability` skill is available in your workspace, refer to
 its telemetry references for the query templates. All decision rules and DDL
 templates are self-contained within this guide. Without that skill, check
 `materialized_view_statistics` in the region-qualified `INFORMATION_SCHEMA.JOBS`
 view.
 
-*   **Rewrite Usage:** See the `bigquery-observability` skill
+*   **Rewrite Usage:** See the `@skill:bigquery-observability` skill
     (`references/job_performance_queries.md`, section "Materialized View Rewrite
     Usage"). For a single job, `bq show --format=prettyjson
     --location={location} -j {project_id}:{job_id}` returns
