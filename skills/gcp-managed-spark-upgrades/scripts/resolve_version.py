@@ -40,17 +40,23 @@ import sys
 from typing import Callable
 import urllib.request
 
+# Managed Service for Apache Spark documentation pages. Tracks from 4.0 on are
+# published only under these URLs; the legacy Dataproc URLs
+# (dataproc/docs/.../dataproc-release-<track>) return HTTP 404 for them.
 _CLUSTER_PAGE = (
-    "https://cloud.google.com/dataproc/docs/concepts/versioning/"
-    "dataproc-release-{track}"
+    "https://docs.cloud.google.com/managed-spark/docs/concepts/versioning/"
+    "image-release-{track}"
 )
 _SERVERLESS_PAGE = (
-    "https://cloud.google.com/dataproc-serverless/docs/concepts/versions/"
+    "https://docs.cloud.google.com/managed-spark/docs/concepts/versions/"
     "spark-runtime-{track}"
 )
 _SERVERLESS_VERSIONS_PAGE = (
-    "https://cloud.google.com/dataproc-serverless/docs/concepts/versions/"
-    "spark-runtime-versions"
+    "https://docs.cloud.google.com/managed-spark/docs/concepts/versions/"
+    "serverless-versions"
+)
+_RELEASE_NOTES_PAGE = (
+    "https://docs.cloud.google.com/managed-spark/docs/release-notes"
 )
 _FETCH_TIMEOUT_SECONDS = 60
 
@@ -110,7 +116,10 @@ def clean_html(text: str) -> str:
 def _parse_gce_header(header: str) -> list[str]:
   """Parses a GCE header string into individual version-distro candidates.
 
-  Example: "2.2.84-debian12/rocky9" -> ["2.2.84-debian12", "2.2.84-rocky9"]
+  Examples: "2.2.84-debian12/rocky9" -> ["2.2.84-debian12", "2.2.84-rocky9"];
+  "4.0.0-debian13/-ubuntu24/-ml-ubuntu24/-rocky92026/11/19" (whitespace already
+  removed) -> ["4.0.0-debian13", "4.0.0-ubuntu24", "4.0.0-ml-ubuntu24",
+  "4.0.0-rocky9"].
   """
   match = re.fullmatch(r"([\d.]+(?:-RC\d+)?)-(.*)", header)
   if not match:
@@ -174,6 +183,25 @@ def get_candidates(version_track: str, image_type: str) -> list[str]:
   return candidates
 
 
+def _is_serverless_only_rollback(context: str) -> bool:
+  """Returns True when rollback context refers only to Serverless runtimes."""
+  has_serverless = (
+      re.search(
+          r"\b(?:serverless|runtime\s+versions?)\b", context, re.IGNORECASE
+      )
+      is not None
+  )
+  has_cluster = (
+      re.search(
+          r"\b(?:image\s+versions?|cluster\s+images?|compute\s+engine)\b",
+          context,
+          re.IGNORECASE,
+      )
+      is not None
+  )
+  return has_serverless and not has_cluster
+
+
 def get_rolled_back_versions() -> set[str]:
   """Fetches and parses Dataproc release notes to find rolled back versions.
 
@@ -181,7 +209,7 @@ def get_rolled_back_versions() -> set[str]:
       A set of version strings that have been rolled back.
   """
   urls = [
-      "https://cloud.google.com/dataproc/docs/release-notes",
+      _RELEASE_NOTES_PAGE,
   ]
   rolled_back = set()
 
@@ -204,33 +232,58 @@ def get_rolled_back_versions() -> set[str]:
       if "rolled back" not in section.lower():
         continue
 
-      cleaned_section = clean_html(section)
-
-      # Look for patterns like "rolled back: 2.2.84, 2.2.85"
-      matches = re.findall(
-          r"rolled[\s_-]back.*?:(.*?)(?=\n(?-i:[A-Z])|\n\n|$)",
-          cleaned_section,
-          re.DOTALL | re.IGNORECASE,
+      note_chunks = re.split(
+          r'<div\b[^>]*class="[^"]*\bdevsite-release-note\b[^"]*"[^>]*>',
+          section,
       )
-      for match in matches:
-        parts = re.split(r"[,\s]+", match.strip())
-        for p in parts:
-          p_clean = p.strip()
-          if is_valid_version_string(p_clean):
+      has_note_divs = len(note_chunks) > 1
+      entries = note_chunks if has_note_divs else [section]
+
+      for idx, entry in enumerate(entries):
+        if "rolled back" not in entry.lower():
+          continue
+
+        # Collapse intra-tag newlines before clean_html so multi-line <p>
+        # blocks stay on a single line for per-entry context checks.
+        cleaned_entry = clean_html(re.sub(r"\s*\n\s*", " ", entry))
+        is_note_div = has_note_divs and idx > 0
+
+        # Look for patterns like "rolled back: 2.2.84, 2.2.85"
+        for m in re.finditer(
+            r"rolled[\s_-]back.*?:(.*?)(?=\n(?-i:[A-Z])|\n\n|$)",
+            cleaned_entry,
+            re.DOTALL | re.IGNORECASE,
+        ):
+          if is_note_div:
+            context = cleaned_entry[: m.start(1)]
+          else:
+            line_start = cleaned_entry.rfind("\n", 0, m.start()) + 1
+            context = cleaned_entry[line_start : m.start(1)]
+          serverless_only = _is_serverless_only_rollback(context)
+          parts = re.split(r"[,\s]+", m.group(1).strip())
+          for p in parts:
+            p_clean = p.strip()
+            if not is_valid_version_string(p_clean):
+              continue
+            # The unified release notes mix cluster images and Serverless
+            # runtimes; skip bare versions from Serverless-only rollbacks so
+            # they don't filter out same-numbered cluster images.
+            if serverless_only and "-" not in p_clean:
+              continue
             rolled_back.add(p_clean)
 
-      # Look for patterns like "Rollback Notice: ... The 2.2.84 image versions
-      # were rolled back".
-      matches2 = re.findall(
-          r"Rollback Notice:.*?The\s*([\d.]+)\s*image versions were"
-          r" rolled back",
-          cleaned_section,
-          re.DOTALL | re.IGNORECASE,
-      )
-      for match in matches2:
-        match_clean = match.strip()
-        if is_valid_version_string(match_clean):
-          rolled_back.add(match_clean)
+        # Look for patterns like "Rollback Notice: ... The 2.2.84 image versions
+        # were rolled back".
+        matches2 = re.findall(
+            r"Rollback Notice:.*?The\s*([\d.]+)\s*image versions were"
+            r" rolled back",
+            cleaned_entry,
+            re.DOTALL | re.IGNORECASE,
+        )
+        for match in matches2:
+          match_clean = match.strip()
+          if is_valid_version_string(match_clean):
+            rolled_back.add(match_clean)
 
   return rolled_back
 
@@ -426,7 +479,7 @@ def resolve_cluster(
       return 1
 
     # Older than every release on the page, so it can't be verified there.
-    if not distro_filter or distro_filter.isalpha():
+    if not distro_filter or not any(c.isdigit() for c in distro_filter):
       print(
           f"Error: {target_prefix} is older than the releases listed at {url},"
           " so its distro can't be looked up. Pass a specific distro, e.g."

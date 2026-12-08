@@ -121,7 +121,7 @@ Determine the dataset's current storage billing model (via metadata or
     dataset, it takes up to **24 hours** for the change to take effect and be
     reflected in storage billing calculations.
 -   **Time Travel & Fail-Safe Incur Active Physical Rates:** Under Physical
-    billing, both Time Travel (1–7 days) and Fail-Safe (7-day non-configurable
+    billing, both Time Travel (2–7 days) and Fail-Safe (7-day non-configurable
     disaster recovery) storage are billed at the **active physical rate**. In
     contrast, Time Travel and Fail-Safe bytes are completely free under Logical
     billing. For high-churn datasets, Time Travel + Fail-Safe overhead can

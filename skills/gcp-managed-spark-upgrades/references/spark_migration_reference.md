@@ -21,7 +21,14 @@ analysis references, listed in the SKILL.md scope gate.
     release ignores or removed, and link to the same sections of earlier
     releases:
     `https://docs.oracle.com/en/java/javase/<java_version>/docs/specs/man/java.html`
-- GCP Managed Spark release notes: https://docs.cloud.google.com/managed-spark/docs/release-notes
+-   GCP Managed Spark release notes:
+    https://docs.cloud.google.com/managed-spark/docs/release-notes
+-   GCP Managed Spark sub-minor library upgrades (Python and Java/JAR library
+    version changes and breaking-change remarks across sub-minor releases):
+    -   Clusters:
+        https://docs.cloud.google.com/managed-spark/docs/release-notes/image-library-upgrades
+    -   Serverless:
+        https://docs.cloud.google.com/managed-spark/docs/release-notes/serverless-library-upgrades
 
 ## Version to Spark Mapping
 
@@ -47,6 +54,9 @@ change between sub-minor releases, so read it from "Component Versions".
     PyArrow 16.1)
 -   `3.0`: Spark 4.1, Java 21, Python 3.12 (3.11 in 3.0.0-RC2), Scala 2.13
     (pandas 3.0, NumPy 2.4, PyArrow 19.0)
+-   `4.0`: Spark 4.2, Java 25 (Java 21 also included for backward
+    compatibility), Python 3.13 (Pixi), Scala 2.13 (Hadoop 3.5, Hive 4.2;
+    pre-installed optional Iceberg 1.12 and Delta Lake 4.4)
 
 ### Managed Spark Serverless runtimes
 
@@ -62,30 +72,72 @@ change between sub-minor releases, so read it from "Component Versions".
     PyArrow 15.0)
 -   `3.0`: Spark 4.0, Java 21, Python 3.12, Scala 2.13 (pandas 2.3, NumPy 2.1,
     PyArrow 19.0)
+-   `4.0`: Spark 4.2, Java 25, Python 3.13 (Pixi), Scala 2.13
 
-If a version isn't in its list, check the version list (https://cloud.google.com/dataproc/docs/concepts/versioning/dataproc-version-clusters for clusters, https://cloud.google.com/dataproc-serverless/docs/concepts/versions/spark-runtime-versions for Serverless): it may be newer than these lists, or it may not exist (e.g. a mistyped version), in which case ask the user to confirm it. Older versions can lose their own version page; their row on the version list still gives their components (as of the version's final release).
+The `4.0` component pages do not pin pandas, NumPy, or PyArrow versions
+(Serverless `4.0` installs the newest compatible releases when the runtime is
+built): take the target PySpark's minimums from `fetch_migration_notes.py`
+(Spark 4.2: pandas 2.2, NumPy 1.21, PyArrow 18.0), and check the installed
+versions on the verification run if the job pins them. Upgrading to `4.0` also
+brings platform changes beyond component versions: report "Image 4.0 platform
+changes" in `cluster_input_validations.md` or "Runtime 4.0 platform changes" in
+`serverless_input_validations.md`.
+
+If a version isn't in its list, check the version list
+(https://docs.cloud.google.com/managed-spark/docs/concepts/versioning/image-version-lists
+for clusters,
+https://docs.cloud.google.com/managed-spark/docs/concepts/versions/serverless-versions
+for Serverless): it may be newer than these lists, or it may not exist (e.g. a
+mistyped version), in which case ask the user to confirm it. Older versions can
+lose their own version page; their row on the version list still gives their
+components (as of the version's final release).
 
 ## Component Versions
 
 Use the track component baselines above for quick analysis or when offline/read-only constraints apply. When exact sub-minor component versions are needed, look up the exact component versions (Spark, Java, Scala, Python, preinstalled libraries such as pandas, NumPy, and PyArrow, the Cloud Storage connector, and the BigQuery connector) on the version's documentation page:
 
-- **Cluster**: `https://cloud.google.com/dataproc/docs/concepts/versioning/dataproc-release-<major.minor>` — read the column for the full image version (for the target, the version from SKILL.md Step 1.4).
-- **Serverless**: `https://cloud.google.com/dataproc-serverless/docs/concepts/versions/spark-runtime-<major.minor>` — read the newest release column (Serverless always runs the newest release).
+-   **Cluster**:
+    `https://docs.cloud.google.com/managed-spark/docs/concepts/versioning/image-release-<major.minor>`
+    — read the column for the full image version (for the target, the version
+    from SKILL.md Step 1.4).
+-   **Serverless**:
+    `https://docs.cloud.google.com/managed-spark/docs/concepts/versions/spark-runtime-<major.minor>`
+    — read the newest release column (Serverless always runs the newest
+    release).
 
 For the source, use the column of the source version; if you know only its track, say which column you assumed.
 
+When resolving preinstalled Python or Java/JAR library versions that are not
+pinned on the component page (including `4.0` images/runtimes or sub-minor
+upgrades within the same track), also consult the sub-minor library upgrades
+pages and check their `Remarks` column for potential breaking changes:
+
+-   **Cluster**:
+    https://docs.cloud.google.com/managed-spark/docs/release-notes/image-library-upgrades
+    (Java/JAR upgrades apply across all OS variants; Python tables cover the
+    standard image environment with dedicated subsections for `ml-ubuntu`
+    images).
+-   **Serverless**:
+    https://docs.cloud.google.com/managed-spark/docs/release-notes/serverless-library-upgrades
+    (major and minor Python and JAR library upgrades across Serverless sub-minor
+    runtime releases).
+
 ## Java Runtime
 
-Every job runs on the target's Java, PySpark jobs included: Spark's driver and
-executors are JVMs. Take the source's and the target's Java versions from the
-list for their deployment in "Version to Spark Mapping" (confirm them on the
-component pages, where those still exist); `fetch_migration_notes.py` also
-prints the Java versions that each Spark version supports. A job or cluster can
-override the image's Java through `JAVA_HOME` (e.g.
-`spark.executorEnv.JAVA_HOME` and `spark.yarn.appMasterEnv.JAVA_HOME`, or an
-initialization action that installs another JDK): then the source ran on that
-Java, and the report says whether the target still needs the override. If the
-Java version changes:
+Every job runs on the target's Java, PySpark and Spark SQL jobs included:
+Spark's driver and executors are JVMs. Take the source's and the target's Java
+versions from the list for their deployment in "Version to Spark Mapping"
+(confirm them on the component pages, where those still exist);
+`fetch_migration_notes.py` also prints the Java versions that each Spark version
+supports. Cluster image `4.0` runs Spark on Java 25 and also includes Java 21
+for backward compatibility (if a required library cannot run on Java 25 and
+cannot be upgraded, a `JAVA_HOME` override to that Java 21 is the fallback
+because Spark 4.2 supports both; record it like a legacy flag per SKILL.md rule
+2); Serverless runtime `4.0` runs Java 25. A job or cluster can override the
+image's Java through `JAVA_HOME` (e.g. `spark.executorEnv.JAVA_HOME` and
+`spark.yarn.appMasterEnv.JAVA_HOME`, or an initialization action that installs
+another JDK): then the source ran on that Java, and the report says whether the
+target still needs the override. If the Java version changes:
 
 -   **JVM options.** Check the options in `spark.driver.extraJavaOptions`,
     `spark.executor.extraJavaOptions`, their `defaultJavaOptions` counterparts,
@@ -101,8 +153,9 @@ Java version changes:
     option that the target rejects or ignores, and report the change.
 -   **Code and libraries.** The JDK Migration Guide ("Official sources") lists
     the significant changes and removed APIs of each release: the releases after
-    the source's Java version apply. For Scala/Java jobs,
-    `jvm_build_reference.md` checks the job's code and jars against them.
+    the source's Java version apply. For Scala/Java jobs (and Spark SQL jobs
+    that attach custom UDF/SerDe jars), `jvm_build_reference.md` checks the
+    job's code and jars against them.
 
 ## Connectors
 
@@ -120,11 +173,11 @@ these platform defaults first:
     connector is used: the Maven artifacts
     `com.google.cloud.bigdataoss:gcs-connector` and
     `com.google.cloud.spark:spark-bigquery*` or `spark-<x.y>-bigquery`, or their
-    jars, in `jarFileUris` or `--jars`, `spark.jars`, `spark.jars.packages`,
-    initialization actions, a custom image, or the build dependencies. Never
-    supply a second copy of a preinstalled connector: it collides with the
-    platform's (e.g. `Multiple sources found for bigquery`), relocated or not.
-    For Scala/Java jobs that compile against a connector,
+    jars, in `jarFileUris` or `--jars`, `ADD JAR`, `spark.jars`,
+    `spark.jars.packages`, initialization actions, a custom image, or the build
+    dependencies. Never supply a second copy of a preinstalled connector: it
+    collides with the platform's (e.g. `Multiple sources found for bigquery`),
+    relocated or not. For Scala/Java jobs that compile against a connector,
     `jvm_build_reference.md` describes how to do that without bundling it.
 3.  Keep or set another connector version only when the workload needs a fix or
     feature that the preinstalled version lacks, and record why in the report.
@@ -139,7 +192,8 @@ these platform defaults first:
         properties; on Serverless 3.0 and later (which no longer supports those
         version properties), remove the preinstalled BigQuery connector with
         `dataproc.artifacts.remove=spark-bigquery-connector` before passing a
-        custom BigQuery connector jar
+        custom BigQuery connector jar (on `4.0`, a batch that passes one without
+        it fails)
         (https://docs.cloud.google.com/managed-spark/docs/concepts/spark-properties-serverless).
 
     If the platform doesn't preinstall the connector (or after removing the
@@ -163,11 +217,15 @@ If the source cluster or job uses GPUs or the RAPIDS Accelerator for Apache Spar
         "Component Versions" (e.g. for Dataproc 2.3 on Spark 3.5 / Scala 2.12,
         upgrade older `22.xx` jars to `24.12+` / `26.x`).
     -   **Preconfigured ML image vs. init actions:** Recommend either switching
-        to Dataproc's preconfigured ML image for the target track (e.g.
-        `2.3-ml-ubuntu22` for Dataproc 2.3, which bundles compatible CUDA, cuDF,
-        and RAPIDS out of the box) or updating the RAPIDS Accelerator plugin JAR
+        to Managed Spark's preconfigured ML image for the target track (e.g.
+        `2.3-ml-ubuntu22` for `2.3`, `3.0-ml-ubuntu24` for `3.0`, or
+        `4.0-ml-ubuntu24` for `4.0`, which bundle compatible CUDA, cuDF, and
+        RAPIDS out of the box) or updating the RAPIDS Accelerator plugin JAR
         (`rapids-4-spark_<scala_version>-<version>.jar`) and driver
-        initialization script to versions compatible with the target image.
+        initialization script to versions compatible with the target image. On
+        image `4.0`, all images except `4.0-ml-ubuntu24` enable `cgroups V2`,
+        which YARN GPU discovery does not support, so `4.0` GPU clusters
+        **must** use `4.0-ml-ubuntu24`.
     -   **CUDA, driver, and OS:** newer images bundle newer OS kernels and
         default CUDA versions (e.g. CUDA 11.x → 12.x on 2.2+). The RAPIDS
         version must support the target CUDA runtime, the GPU driver, and the
@@ -184,14 +242,27 @@ If the source cluster or job uses GPUs or the RAPIDS Accelerator for Apache Spar
         and the
         [NVIDIA Spark RAPIDS on GCP guide](https://docs.nvidia.com/cudf-spark/latest/getting-started/google-cloud-dataproc.html).
 3. **Remediate and plan verification:**
-   - Update hardcoded `rapids-4-spark` jar URIs or versions (in `spark.jars`, `spark.jars.packages`, job arguments, or cluster configs) to a version compatible with the target (or use the preconfigured ML image where applicable, such as `2.3-ml-ubuntu22`).
-   - Remove standalone `cudf-*.jar` references when moving to RAPIDS 23.08 or later.
-   - Replace deprecated `spark.rapids.*` properties.
-   - If initialization actions install RAPIDS, set the `rapids-version` metadata attribute on the target cluster to the compatible version.
-   - **Verification planning (always mention when advising on GPU upgrades):**
-     - Verify GPU accelerator availability in the target region/zone via `gcloud compute accelerator-types list --filter="name=<GPU_TYPE>"` and check regional GPU quota before creating the temporary verification cluster with matching worker accelerator configuration.
-     - Isolate verification outputs to a temporary staging/target location (via CLI arguments or a temporary `_temp` copy of the script) so production output paths are never overwritten during testing, while preserving the original production output path in the final handed-over script.
-     - Mandate deleting the temporary verification cluster (`gcloud dataproc clusters delete <CLUSTER_NAME> --region=<REGION> --quiet`) immediately after verification completes so expensive GPU nodes are not left running.
+    - Update hardcoded `rapids-4-spark` jar URIs or versions (in `spark.jars`, `spark.jars.packages`, job arguments, or cluster configs) to a version compatible with the target (or use the preconfigured ML image where applicable, such as `2.3-ml-ubuntu22`).
+    - Remove standalone `cudf-*.jar` references when moving to RAPIDS 23.08 or later.
+    - Replace deprecated `spark.rapids.*` properties.
+    - If initialization actions install RAPIDS, set the `rapids-version` metadata attribute on the target cluster to the compatible version.
+    - **Verification planning (always mention when advising on GPU upgrades):**
+        -   Verify GPU accelerator availability in the target region/zone via
+            `gcloud compute accelerator-types list --filter="name=<GPU_TYPE>"`
+            and check regional GPU quota before creating the temporary
+            verification cluster (`upg-verify-<run_id>`, labeled
+            `purpose=upgrade-verification,run-id=<run_id>`) with matching worker
+            accelerator configuration.
+        -   Isolate verification outputs to a run-scoped temporary
+            staging/target location (including `<run_id>`, via CLI arguments or
+            a temporary `_<app_id>_<run_id>_temp` copy of the script) so
+            production output paths and concurrent runs never overwrite each
+            other during testing, while preserving the original production
+            output path in the final handed-over script.
+        -   Mandate deleting only this run's temporary verification cluster
+            (`gcloud dataproc clusters delete <CLUSTER_NAME> --region=<REGION>
+            --quiet`, never wildcard-deleting other clusters) immediately after
+            verification completes so expensive GPU nodes are not left running.
 
 ## Spark Migration Notes
 
@@ -202,7 +273,7 @@ e.g. `3.5.3` and `4.1.2`, or a source known only as `<major>.<minor>`):
 1.  **Fetch the notes.**
 
     ```bash
-    uv run <skill_dir>/scripts/fetch_migration_notes.py --from=<source_spark> --to=<target_spark> --out=migration_notes_<app_id>_temp
+    uv run <skill_dir>/scripts/fetch_migration_notes.py --from=<source_spark> --to=<target_spark> --out=migration_notes_<app_id>_<run_id>_temp
     ```
 
     The script downloads the Core, SQL, Structured Streaming, MLlib, and PySpark
@@ -233,11 +304,12 @@ e.g. `3.5.3` and `4.1.2`, or a source known only as `<major>.<minor>`):
     -   `2`: a Spark version is invalid, the target has no Apache Spark release
         tag or branch, or `--out` isn't a directory of its own. Re-check the
         versions from "Component Versions", or use a new
-        `migration_notes_<app_id>_temp` directory, and run the script again.
+        `migration_notes_<app_id>_<run_id>_temp` directory, and run the script
+        again.
 2.  **Check every note.** You MUST read each file that the index lists, in full,
     and check each note against the code, its dependency manifests, Spark
     properties, and job arguments; don't skip notes by guessing their
     importance. Each note that applies is a finding, fixed as SKILL.md rule 2
     describes; a note about a feature the job doesn't use needs no change.
-    Delete `migration_notes_<app_id>_temp/` in SKILL.md Step 3 after writing the
-    report.
+    Delete only `migration_notes_<app_id>_<run_id>_temp/` in SKILL.md Step 3
+    after writing the report.

@@ -1,10 +1,11 @@
 <!-- disableFinding(LINE_OVER_80) -->
 
-# Knowledge Catalog Constructs in OKF v0.2 (`references/kc_constructs/SUBSKILL.md`)
+# Knowledge Catalog Constructs in OKF v0.3 (`references/kc_constructs/SUBSKILL.md`)
 
 A Knowledge Catalog **context set** is an entry group (`type: context-set`)
 whose entries and links are authored on disk as **Open Knowledge Format (OKF
-v0.2)** markdown files directly under `bundle/`.
+v0.3, backward-compatible with v0.2)** markdown files directly under `bundle/`
+(`https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md`).
 
 Read `references/kc_constructs/output_contract.md` alongside this file for exact
 frontmatter and body templates.
@@ -37,7 +38,7 @@ top-down starting at `agents`. BigQuery is shown; other engines use
 
 ```
 bundle/
-├── index.md                                                # optional untyped OKF v0.2 index (never a KC entry when agents.md exists)
+├── index.md                                                # optional untyped OKF bundle-root index (never a KC entry when agents.md exists)
 ├── agents.md                                               # entry ID: agents (type: Context Set or Knowledge Base Root, no parent)
 ├── assets.md                                               # entry ID: assets (type: Knowledge Base Index, extra.resource.parent: agents)
 ├── assets/
@@ -79,23 +80,26 @@ bundle/
 >         index pages and `parent` chains (for example sets created by Managed
 >         Enrichment or `kcmd init`; `parentEntry` is immutable in Knowledge
 >         Catalog once created).
-> -   **`bundle/index.md`, `log.md`, and non-concept files (OKF v0.2 §3.1,
+> -   **`bundle/index.md`, `log.md`, and non-concept files (OKF v0.3 §3.1,
 >     §§8–9):** `kcmd init --format okf` scaffolds `bundle/index.md`. When
 >     `bundle/agents.md` exists, `kcmd` automatically skips an untyped
->     `bundle/index.md` (OKF v0.2 index files carry no frontmatter except an
->     optional bundle-root `okf_version: "0.2"`, §§8, 12 — **no** `type:` or
->     `extra:`). Keep `bundle/index.md` untyped or remove an empty stub
->     `bundle/index.md` if unused — **never** put `type:` on `bundle/index.md`
->     alongside `bundle/agents.md`. Subdirectory `index.md` files and
->     append-only `log.md` files (`YYYY-MM-DD` date headings) have no
->     frontmatter and are never KC concept entries. Every other `.md` file in
->     the bundle is a concept and needs `type:` (§3.1), so keep repo-level
->     non-concept `.md` files (`README.md`, `CONTRIBUTING.md`) outside `bundle/`
->     when pushing with `kcmd`.
+>     `bundle/index.md` (OKF v0.3 bundle-root `index.md` carries only optional
+>     bundle metadata such as `okf_version: "0.3"` or `"0.2"`, `title`,
+>     `description`, `license`, and `x-*` extension keys, §§8, 12 — **no**
+>     `type:` or `extra:`). Keep `bundle/index.md` untyped with its frontmatter
+>     verbatim; only an unused empty stub (the one `kcmd init` scaffolds, never
+>     a user's or upstream file) may be removed — **never** put `type:` on
+>     `bundle/index.md` alongside `bundle/agents.md`. Subdirectory `index.md`
+>     files and append-only `log.md` files (`YYYY-MM-DD` date headings) have no
+>     frontmatter and are never KC concept entries. While OKF v0.3 consumers
+>     ignore untyped `.md` files (§3.1), `kcmd` still requires `type:` on
+>     non-index `.md` files under `bundle/`, so keep repo-level non-concept
+>     files (`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `LICENSE.md`)
+>     outside `bundle/` when pushing with `kcmd`.
 
 --------------------------------------------------------------------------------
 
-## 2. How the KC construct types & OKF v0.2 metadata map to files
+## 2. How the KC construct types & OKF v0.3/v0.2 metadata map to files
 
 -   **1. Root Router (`agents`) & Progressive-Disclosure Indexes** (`assets`,
     `documents`, `assets/<engine>/<container>`)
@@ -112,8 +116,12 @@ bundle/
         (except on `agents`; container indexes default to
         `extra.resource.parent: assets`, or point to an intermediate
         engine/project/database index when one exists), plus a Markdown
-        **Contents** table linking to every child entry
-        (`[Title](/<child-id>.md)` or relative `./`/`../` link).
+        **Contents** table listing every child entry by plain title and
+        backticked entry ID (for example ``Data Assets (`assets`)``). Never use
+        root-relative (`/documents/...md`) or relative (`./...md`) Markdown
+        hyperlinks in `overview` bodies, because Knowledge Catalog Studio
+        resolves them against the console origin and renders broken 404 links;
+        navigation uses `bundle/_links.yaml` `EntryLinks` instead.
 -   **2. Table Context Document** (and non-`/tables/` asset context pages)
     -   **Entry ID pattern:** `assets/<engine>/<container>/<table>` for
         `/tables/<name>` entries (e.g.
@@ -149,10 +157,11 @@ bundle/
         authoritative definition, formula/SQL rule, edge cases, source
         citations, and `> **Open question:**` if sources conflict.
 
-### OKF v0.2 Provenance, Trust, Lifecycle & Extensions (SPEC §§4.1, 5, 7)
+### OKF v0.3 Provenance, Trust, Lifecycle & Extensions (SPEC §§4.1, 5, 7)
 
-All OKF v0.2 frontmatter families are supported and preserved losslessly by
-`kcmd`:
+All OKF v0.3 and v0.2 frontmatter families are supported and persisted
+losslessly by `kcmd` (carried in a trailing `## OKF Metadata` YAML block in the
+`overview` aspect and restored on pull):
 
 -   **Provenance (`sources` & `usage_window`, §5.1):** `sources:` is a list of
     `{ id, resource, title, author, usage_count, last_modified }` entries
@@ -164,18 +173,42 @@ All OKF v0.2 frontmatter families are supported and preserved losslessly by
 -   **Trust (`generated` & `verified`, §§5.2–5.3, §7):** `generated: { by, at }`
     and `verified:` as either a list `[{ by, at }]` or a single mapping
     `{ by, at }` (treated as a one-element list). Actors use
-    `<producer>/<version>` (tools/agents), `human:<id>`, or `process:<id>`;
-    `verified` by a `human:` actor gives human-reviewed, by non-`human:` actors
-    only gives machine-confirmed, and no `verified` means unverified.
--   **Lifecycle & freshness (`status`, `stale_after`, §§5.4–5.5):**
-    `status: draft | stable | deprecated` (default `stable`; never fabricate a
-    `dataplex-types.global.certification` aspect) and an optional ISO 8601
-    `stale_after` datetime with explicit UTC offset (`Z` or `±HH:MM`; **omit if
-    unknown — never invent a review date, and never author a bare `YYYY-MM-DD`
-    date on OKF v0.2 timestamp fields**).
--   **Extensions (§4.1):** Preserve any unknown or extension keys (including
-    upstream values or keys this skill doesn't recognize) verbatim at any level
-    without re-serializing unchanged values.
+    `<producer>/<version>` (tools/agents), `human:<id>`, `team:<id>`, or
+    `process:<id>`. **OKF v0.3 trust-tier staleness (§5.3):** only **current**
+    verifications (`verified[].at >= generated.at`) confer `human-reviewed`
+    (`human:` actor) or `machine-confirmed` (non-`human:` actor) trust; if an
+    agent edits a reviewed page and advances `generated.at`, its trust tier
+    drops until re-verified. Whenever you change what a page says or its
+    lifecycle (`status`, `superseded_by`) and it carries a `verified`
+    `{ by, at }` entry from any actor, set `generated` (`by` and `at`; add it if
+    absent) to the current time from the system clock as a full RFC 3339
+    date-time with offset (`"2026-06-30T14:00:00Z"`, never date-only: consumers
+    compare it with `verified[].at`, §5) so the staleness is visible in
+    metadata; a move, format, whitespace, or link-repair edit alone doesn't
+    count (§5.2). Never forge, edit, or bump a `verified` entry, and list each
+    page whose `human:` entry went stale under **Human review to redo** in Gate
+    2 or the local closing summary.
+-   **Lifecycle & freshness (`status`, `superseded_by`, `stale_after`,
+    §§5.4–5.5):** `status: draft | stable | deprecated` (default `stable`; never
+    fabricate a `dataplex-types.global.certification` aspect). When retiring or
+    replacing a concept (`status: deprecated`), set optional `superseded_by:` to
+    the replacement concept's bundle path (e.g. `"/documents/metric-v2.md"`),
+    and add a `related` `EntryLink` between the two pages in
+    `bundle/_links.yaml`: `kcmd` keeps `superseded_by` as page text only, so the
+    link is what connects old and new in Knowledge Catalog. Optional
+    `stale_after` uses an RFC 3339 datetime with explicit UTC offset (`Z` or
+    `±HH:MM`; OKF v0.3 also parses date-only `YYYY-MM-DD` as `00:00Z`, but
+    prefer full RFC 3339 timestamps — **omit `stale_after` if unknown; never
+    invent a review date**).
+-   **Extensions (§4.1):** Custom extension keys use the `x-` prefix (for
+    example `x-owner`, `x-kcmd`). Preserve all unknown and `x-*` extension keys
+    verbatim at any level without re-serializing unchanged values.
+-   **Path resolution (OKF v0.3 §6.2 & §12.1):** On frontmatter path fields
+    (`resource`, `sources[].resource`, `superseded_by`, `computation`,
+    `executor.resource`, `attester.resource`), a leading `/` resolves from the
+    `bundle/` root, and a relative path without a leading `/` resolves strictly
+    from the **containing file's directory** (v0.2 bundle-root fallback applies
+    only when `okf_version <= "0.2"` or absent).
 
 **SQL queries go in the `queries` aspect only:**
 
@@ -197,8 +230,8 @@ written by an enrichment agent, often with their own sections and no
 `type: Knowledge Base Index`, legacy `assets/bigquery/<p>` (or other engine)
 index pages or a pre-pulled `<cs_id>/<project>/<location>/` directory prefix,
 existing `query-templates/<slug>` or `query-context/templates/<slug>` entries,
-OKF v0.2 `type: Attested Computation` concepts (§10), or a user bundle with its
-own folder hierarchy.
+OKF v0.3/v0.2 `type: Attested Computation` concepts (§10), or a user bundle with
+its own folder hierarchy.
 
 -   **Keep existing structures intact on edits:** Keep each existing page's file
     path, `type:`, frontmatter keys (`extra.resource.parent`, `x-kcmd`, etc.),
@@ -214,11 +247,10 @@ own folder hierarchy.
     only the affected SQL or text in place, keeping the page's `type:` and
     aspect structure (`output_contract.md` §5). Never move them or create new
     ones.
--   **Importing OKF `type: Attested Computation` concepts (OKF v0.2 §10):** An
-    imported OKF v0.2 bundle may include `Attested Computation` pages
-    (`runtime`, optional `parameters: [{ name, type, required }]`, inline
-    `# Computation` fenced SQL or `computation:` file path, `executor`,
-    `attester`):
+-   **Importing OKF `type: Attested Computation` concepts (OKF v0.3/v0.2 §10):**
+    An imported OKF bundle may include `Attested Computation` pages (`runtime`,
+    optional `parameters: [{ name, type, required }]`, inline `# Computation`
+    fenced SQL or `computation:` file path, `executor`, `attester`):
     -   If the user chooses our **progressive-disclosure KC layout** (option 1):
         place concrete executable SQL in the main `Table Context` page's
         `queries` aspect. If `@param` or dbt `{{ var(...) }}` placeholders are
@@ -240,27 +272,30 @@ own folder hierarchy.
 
 There are two complementary ways entries connect in a context set:
 
-### A. Markdown links & path fields (OKF v0.2 §6)
+### A. Cross-references in Markdown & frontmatter path fields
 
-Both root-relative (`/path.md`, resolved from the `bundle/` root; recommended)
-and file-relative (`./other.md`, `../tables/orders.md`, resolved from the
-containing file's directory) links are valid in OKF v0.2 (never use
-`[[wikilinks]]`):
+Knowledge Catalog Studio renders page `overview` Markdown directly without
+rewriting local `.md` hrefs to entry URLs, so root-relative (`/documents/...md`,
+`/assets/...md`) and file-relative (`./other.md`, `../tables/orders.md`)
+Markdown hyperlinks produce dead 404 links in the console. **Never** author
+Markdown `.md` hyperlinks or `[[wikilinks]]` in new or edited `overview` bodies
+(preserve existing links on untouched pulled pages unless the user asks to clean
+them up):
 
 -   In a **Contents table cell** (in `agents.md`, `assets.md`, `documents.md`,
-    `<container>.md`), link to each child entry using its bundle-root path (or
-    file-relative path):
+    `<container>.md`), list each child entry by plain title and backticked entry
+    ID, and wire the navigable connection in `bundle/_links.yaml`:
 
     ```markdown
-    | [Orders Table](/assets/bigquery/<bq_project>/<dataset>/orders.md) | Order header grain and status rules |
+    | Orders Table (`assets/bigquery/<bq_project>/<dataset>/orders`) | Order header grain and status rules |
     ```
 
--   In **prose**, link to another entry in the bundle with
-    `[Target Title](/<entry-id>.md)` or a file-relative link
-    `[Target Title](../<path>.md)` (using the target page's title as the label).
+-   In **prose**, refer to another entry in the bundle by its title and
+    backticked entry ID (for example, Net Revenue (`documents/<slug>`)), paired
+    with a `related` `EntryLink` in `bundle/_links.yaml`.
 
--   **Frontmatter path fields** (OKF v0.2 §6.2: `resource`,
-    `sources[].resource`, `computation`, `executor.resource`,
+-   **Frontmatter path fields** (OKF v0.3 §6.2: `resource`,
+    `sources[].resource`, `superseded_by`, `computation`, `executor.resource`,
     `attester.resource`) accept an absolute URL, a `/path` from the `bundle/`
     root, or a relative path from the containing file's directory.
 
@@ -309,5 +344,6 @@ they currently live):
 >
 > **No `schema-join` links.** Writing `schema-join` links between source tables
 > is out of scope for context sets. Record join keys and cardinality as text in
-> each `Table Context` doc's **Join Relationships** section, and connect the two
-> `Table Context` entries with a `related` link.
+> each `Table Context` doc's **Join Relationships** section, except a declared
+> foreign key you have nothing to add to (delta-only, `output_contract.md` §3),
+> and connect the two `Table Context` entries with a `related` link.
