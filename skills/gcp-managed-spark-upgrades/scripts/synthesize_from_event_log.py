@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import ast
 import collections
+import datetime
 import gzip
 import importlib
 import io
@@ -148,6 +149,16 @@ _AGG_OPS = frozenset({
     "ObjectHashAggregate",
 })
 
+_RELATION_BOUNDARY_OPS = frozenset({
+    "Join",
+    "Union",
+    "Aggregate",
+    "Generate",
+    "Expand",
+    *_JOIN_OPS,
+    *_AGG_OPS,
+})
+
 _FORMATTED_BLOCK_RE = re.compile(r"^\((\d+)\)\s+(.*?)\s*$")
 _CODEGEN_SUFFIX_RE = re.compile(r"\s*\[codegen id\s*:\s*\d+\]\s*$")
 _ATTR_REF_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)#(\d+)L?\b")
@@ -171,6 +182,26 @@ _COND_EQ_FILTER_RE = re.compile(
 )
 _COND_IN_FILTER_RE = re.compile(
     r"\b([A-Za-z_][A-Za-z0-9_]*)#(\d+)L?\s+IN\s*\(([^)]+)\)",
+    re.IGNORECASE,
+)
+_SIMPLE_COL_ALIAS_RE = re.compile(
+    r"^\s*\(?\s*(?:`?[A-Za-z_][A-Za-z0-9_]*`?\.)?"
+    r"`?([A-Za-z_][A-Za-z0-9_]*)`?#(\d+)L?\s+AS\s+"
+    r"`?([A-Za-z_][A-Za-z0-9_]*)`?#(\d+)L?\s*\)?\s*$"
+)
+_CREATE_TEMP_VIEW_USING_RE = re.compile(
+    r"CreateTempViewUsing(?:\s*\n(?:\s*Input[^\n]*\n)?\s*Arguments:\s*|\s+)"
+    r"[^\n]*?\btableIdent\s*:\s*`?([A-Za-z_][A-Za-z0-9_.]*)`?"
+    r"(?:[^\n]*?\bprovider\s*:\s*([A-Za-z0-9_.-]+))?"
+    r"[^\n]*?\bMap\([^)\n]*?\bpath\s*->\s*([^,\)\s]+)",
+    re.IGNORECASE,
+)
+_EPOCH_US_ALIAS_RE = re.compile(
+    r"^\s*(\d{15,17})\s+AS\s+`?([A-Za-z_][A-Za-z0-9_]*)`?(?:#\d+L?)?\s*$"
+)
+_ISO_TS_ALIAS_RE = re.compile(
+    r"^\s*(?:timestamp\s*)?['\"]?(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}"
+    r"(?:\.\d+)?)['\"]?\s+AS\s+`?([A-Za-z_][A-Za-z0-9_]*)`?(?:#\d+L?)?\s*$",
     re.IGNORECASE,
 )
 _EVENT_LOG_SUBPROCESS_TIMEOUT_SECS = 300
@@ -919,6 +950,19 @@ class AccumulatorTracker:
     return None
 
 
+def _extract_balanced_bracket(text: str, start: int) -> Tuple[str, int]:
+  """Returns `(inner_text, close_idx)` for the `[` bracket at `start`."""
+  depth = 0
+  for pos in range(start, len(text)):
+    if text[pos] == "[":
+      depth += 1
+    elif text[pos] == "]":
+      depth -= 1
+      if depth == 0:
+        return text[start + 1 : pos], pos
+  return text[start + 1 :], len(text) - 1
+
+
 def _extract_clause_bracket(text: str, label: str) -> Optional[str]:
   """Extracts balanced bracket content following a formatted plan clause label."""
   idx = text.find(label)
@@ -932,15 +976,8 @@ def _extract_clause_bracket(text: str, label: str) -> Optional[str]:
     start = text.find("[", idx + len(label))
   if start < 0:
     return None
-  depth = 0
-  for pos in range(start, len(text)):
-    if text[pos] == "[":
-      depth += 1
-    elif text[pos] == "]":
-      depth -= 1
-      if depth == 0:
-        return text[start + 1 : pos]
-  return text[start + 1 :]
+  inner, _ = _extract_balanced_bracket(text, start)
+  return inner
 
 
 def _extract_read_schema(text: str) -> List[Dict[str, Any]]:
@@ -1185,11 +1222,79 @@ def _parse_sink_read_options(raw_opts: Optional[str]) -> dict[str, str]:
   return opts
 
 
+def _extract_volatile_clause(line: str) -> str:
+  """Extracts inner comma-separated expression list from a formatted plan line."""
+  m_out = re.search(r"\boutput\s*=\s*\[", line)
+  if m_out:
+    clause, _ = _extract_balanced_bracket(line, m_out.end() - 1)
+    return clause
+  m_agg = re.search(r"\bAggregate\s*\[", line)
+  if m_agg:
+    _, keys_end = _extract_balanced_bracket(line, m_agg.end() - 1)
+    m_res = re.search(r"^\s*,\s*\[", line[keys_end + 1 :])
+    if m_res:
+      clause, _ = _extract_balanced_bracket(
+          line, keys_end + 1 + m_res.end() - 1
+      )
+      return clause
+  for label in ("Output", "Project", "Results", "Arguments", "Input"):
+    clause = _extract_clause_bracket(line, label)
+    if clause is not None:
+      return clause
+  stripped = line.strip()
+  if stripped.startswith("[") and stripped.endswith("]"):
+    return stripped[1:-1]
+  return line
+
+
+def _is_folded_runtime_timestamp(
+    expr_item: str,
+    app_info: Optional[Dict[str, Any]],
+    exec_start_ms: Optional[int] = None,
+) -> bool:
+  """Detects Catalyst constant-folded `current_timestamp()`/`now()` literals."""
+  if not isinstance(app_info, dict):
+    return False
+  start_ms = _safe_int(app_info.get("start_time_ms"))
+  if start_ms is None:
+    return False
+  end_ms = _safe_int(app_info.get("end_time_ms"))
+  fallback_hi = _safe_int(exec_start_ms)
+  upper_base = start_ms
+  if end_ms is not None and end_ms >= upper_base:
+    upper_base = end_ms
+  elif fallback_hi is not None and fallback_hi >= upper_base:
+    upper_base = fallback_hi
+  lo_ms = start_ms - 120_000
+  hi_ms = upper_base + 300_000
+
+  m_epoch = _EPOCH_US_ALIAS_RE.match(expr_item)
+  if m_epoch:
+    ts_ms = int(m_epoch.group(1)) // 1000
+    return lo_ms <= ts_ms <= hi_ms
+
+  m_iso = _ISO_TS_ALIAS_RE.match(expr_item)
+  if m_iso:
+    iso_raw = m_iso.group(1).replace(" ", "T")
+    try:
+      dt = datetime.datetime.fromisoformat(iso_raw)
+    except ValueError:
+      return False
+    if dt.tzinfo is None:
+      dt = dt.replace(tzinfo=datetime.timezone.utc)
+    ts_ms = int(dt.timestamp() * 1000)
+    return lo_ms <= ts_ms <= hi_ms
+
+  return False
+
+
 def _extract_sink_from_plan_text(
     exec_id: int,
     plan_text: str,
     root_node: Optional[Dict[str, Any]],
     acc_tracker: AccumulatorTracker,
+    app_info: Optional[Dict[str, Any]] = None,
+    exec_start_ms: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
   """Extracts output sink metadata from physical/logical plan descriptions."""
   sinks: List[Dict[str, Any]] = []
@@ -1199,9 +1304,13 @@ def _extract_sink_from_plan_text(
   written_rows: Optional[int] = None
   has_top_sort = False
   sort_keys: List[str] = []
+  node_simple_strings: List[str] = []
 
   for node in _walk_plan_nodes(root_node):
     n_name = (node.get("nodeName") or "").strip()
+    simple = node.get("simpleString") or ""
+    if simple:
+      node_simple_strings.append(simple)
     metrics = _enrich_plan_metrics(node, acc_tracker)
     if written_rows is None:
       for k in ("number of written rows", "records written", "numoutputrows"):
@@ -1210,7 +1319,6 @@ def _extract_sink_from_plan_text(
           break
     if n_name == "Sort" and not has_top_sort:
       has_top_sort = True
-      simple = node.get("simpleString") or ""
       bracket = _extract_clause_bracket(simple, "Sort")
       if bracket:
         for item in split_top_level_commas(bracket):
@@ -1225,7 +1333,11 @@ def _extract_sink_from_plan_text(
       break
 
   if not has_top_sort:
-    m_sort = re.search(r"\bSort\s*\[([^\]]+)\],\s*true", plan_text)
+    m_sort = re.search(
+        r"\bSort(?:\s*\n(?:\s*Input[^\n]*\n)?\s*Arguments:\s*|\s*)"
+        r"\[([^\]]+)\],\s*true",
+        plan_text,
+    )
     if m_sort:
       has_top_sort = True
       for item in split_top_level_commas(m_sort.group(1)):
@@ -1233,17 +1345,29 @@ def _extract_sink_from_plan_text(
         if m_col and m_col.group(1) not in sort_keys:
           sort_keys.append(m_col.group(1))
 
+  search_text = "\n".join(p for p in [plan_text, *node_simple_strings] if p)
+
   volatile_cols: List[str] = []
-  for line in plan_text.splitlines():
-    if any(p.search(line) for p in _VOLATILE_EXPR_PATTERNS):
-      clause = (
-          _extract_clause_bracket(line, "Output")
-          or _extract_clause_bracket(line, "Input")
-          or _extract_clause_bracket(line, "Project")
-          or line
-      )
+  for line in search_text.splitlines():
+    if line.lstrip().startswith("Input "):
+      continue
+    has_expr_pattern = any(p.search(line) for p in _VOLATILE_EXPR_PATTERNS)
+    has_folded_ts = (
+        app_info is not None
+        and (" AS " in line)
+        and (
+            bool(re.search(r"\b\d{15,17}\s+AS\s+", line))
+            or bool(re.search(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}", line))
+        )
+    )
+    if has_expr_pattern or has_folded_ts:
+      clause = _extract_volatile_clause(line)
       for expr_item in split_top_level_commas(clause):
-        if any(p.search(expr_item) for p in _VOLATILE_EXPR_PATTERNS):
+        if any(p.search(expr_item) for p in _VOLATILE_EXPR_PATTERNS) or (
+            _is_folded_runtime_timestamp(
+                expr_item, app_info, exec_start_ms=exec_start_ms
+            )
+        ):
           for m_alias in re.finditer(
               r"\bAS\s+`?([A-Za-z_][A-Za-z0-9_]*)`?(?:#\d+L?)?", expr_item
           ):
@@ -1252,14 +1376,16 @@ def _extract_sink_from_plan_text(
               volatile_cols.append(col)
 
   fs_cmd_re = re.compile(
-      r"InsertIntoHadoopFsRelationCommand\s+([^\s,]+)\s*,"
+      r"InsertIntoHadoopFsRelationCommand"
+      r"(?:\s*\n(?:\s*Input[^\n]*\n)?\s*Arguments:\s*|\s+)"
+      r"([^\s,]+)\s*,"
       r"(?:[^,\n]*,)*?\s*([A-Za-z0-9_.-]+)\s*,"
-      r"(?:\s*\[([^\]\n]*)\]\s*,)?\s*"
+      r"(?:\s*\[((?:[^\[\]\n]|\[[^\]\n]*\])*)\]\s*,)?\s*"
       r"(Overwrite|Append|ErrorIfExists|Ignore)\b",
       re.IGNORECASE,
   )
   seen_sinks: Dict[str, Dict[str, Any]] = {}
-  for m in fs_cmd_re.finditer(plan_text):
+  for m in fs_cmd_re.finditer(search_text):
     uri = m.group(1).strip().rstrip(",")
     sink_opts = _parse_sink_read_options(m.group(3))
     if uri in seen_sinks:
@@ -1290,11 +1416,51 @@ def _extract_sink_from_plan_text(
     seen_sinks[uri] = sink_entry
     sinks.append(sink_entry)
 
+  dir_cmd_re = re.compile(
+      r"InsertIntoDataSourceDirCommand"
+      r"(?:\s*\n(?:\s*Input[^\n]*\n)?\s*Arguments:\s*|\s+)"
+      r"Storage\(\s*Location:\s*([^),\s]+)"
+      r"((?:[^()\[\]\n]|\[(?:[^\[\]\n]|\[[^\]\n]*\])*\])*)\)[^,\n]*,\s*"
+      r"([A-Za-z0-9_.-]+)\s*,\s*(true|false)",
+      re.IGNORECASE,
+  )
+  for m in dir_cmd_re.finditer(search_text):
+    uri = m.group(1).strip().rstrip(",")
+    props_clause = _extract_clause_bracket(m.group(2) or "", "Properties:")
+    sink_opts = _parse_sink_read_options(props_clause)
+    if uri in seen_sinks:
+      if sink_opts:
+        existing_opts = seen_sinks[uri].setdefault("options", {})
+        for opt_k, opt_v in sink_opts.items():
+          existing_opts.setdefault(opt_k, opt_v)
+      continue
+    fmt_raw = m.group(3).strip().lower()
+    fmt = "parquet"
+    for cand in ("parquet", "csv", "json", "orc", "avro", "text", "delta"):
+      if cand in fmt_raw:
+        fmt = cand
+        break
+    dir_entry: Dict[str, Any] = {
+        "sink_id": f"sink_exec_{exec_id}_{len(sinks)}",
+        "execution_id": exec_id,
+        "sink_uri": uri,
+        "format": fmt,
+        "mode": "overwrite" if m.group(4).strip().lower() == "true" else "append",
+        "expected_rows": written_rows,
+        "ordered": has_top_sort,
+        "sort_keys": sort_keys,
+        "volatile_columns": volatile_cols,
+    }
+    if sink_opts:
+      dir_entry["options"] = sink_opts
+    seen_sinks[uri] = dir_entry
+    sinks.append(dir_entry)
+
   bq_cmd_re = re.compile(
       r"SaveIntoDataSourceCommand\s+.*?BigQuery.*?\btable=([A-Za-z0-9_.:-]+)",
       re.IGNORECASE,
   )
-  for m in bq_cmd_re.finditer(plan_text or ""):
+  for m in bq_cmd_re.finditer(search_text):
     tbl = m.group(1).strip()
     if tbl in seen_sinks:
       continue
@@ -1772,6 +1938,280 @@ def _resolve_attr_targets(
   return bare_targets
 
 
+def _record_temp_view_sources(
+    plan_text: str,
+    root_node: Optional[Dict[str, Any]],
+    temp_view_sources: Dict[str, Tuple[str, str]],
+) -> None:
+  """Records `(format, path_uri)` mappings from `CreateTempViewUsing` plans."""
+  parts = [plan_text]
+  for node in _walk_plan_nodes(root_node):
+    simple = node.get("simpleString") or ""
+    if "CreateTempViewUsing" in simple:
+      parts.append(simple)
+  combined = "\n".join(p for p in parts if p)
+  for m in _CREATE_TEMP_VIEW_USING_RE.finditer(combined):
+    view_name = (m.group(1) or "").strip().lower()
+    provider = (m.group(2) or "").strip().lower()
+    raw_uri = (m.group(3) or "").strip().rstrip(",")
+    if not view_name or not _is_valid_location_uri(raw_uri):
+      continue
+    fmt = provider if provider else _extract_scan_format(raw_uri, "")
+    temp_view_sources[view_name] = (fmt, raw_uri)
+
+
+def _parse_formatted_plan_topology(
+    plan_text: str,
+) -> Tuple[Dict[str, Tuple[str, str]], Dict[str, str]]:
+  """Parses `(N)` block bodies and child->parent block links from `plan_text`."""
+  blocks_by_num: Dict[str, Tuple[str, str]] = {}
+  cur_num: Optional[str] = None
+  cur_header = ""
+  cur_lines: List[str] = []
+  tree_lines: List[str] = []
+  in_tree = False
+
+  for line in plan_text.splitlines():
+    stripped = line.strip()
+    if stripped.startswith("== Physical Plan =="):
+      in_tree = True
+      continue
+    m_blk = _FORMATTED_BLOCK_RE.match(line)
+    if m_blk:
+      in_tree = False
+      if cur_num is not None:
+        blocks_by_num[cur_num] = (cur_header, "\n".join(cur_lines))
+      cur_num = m_blk.group(1)
+      cur_header = _CODEGEN_SUFFIX_RE.sub("", m_blk.group(2)).strip()
+      cur_lines = []
+    elif cur_num is not None:
+      cur_lines.append(line)
+    elif in_tree:
+      if stripped:
+        tree_lines.append(line)
+      elif tree_lines:
+        in_tree = False
+  if cur_num is not None:
+    blocks_by_num[cur_num] = (cur_header, "\n".join(cur_lines))
+
+  parent_by_num: Dict[str, str] = {}
+  stack: List[Tuple[int, str]] = []
+  tree_node_re = re.compile(r"^([\s:+\-]*)\*?.*?\((\d+)\)\s*$")
+  for line in tree_lines:
+    m_node = tree_node_re.match(line.rstrip())
+    if not m_node:
+      continue
+    depth = len(m_node.group(1))
+    num = m_node.group(2)
+    while stack and stack[-1][0] >= depth:
+      stack.pop()
+    if stack:
+      parent_by_num[num] = stack[-1][1]
+    stack.append((depth, num))
+
+  return blocks_by_num, parent_by_num
+
+
+def _register_logical_relation_scans(
+    exec_id: int,
+    plan_text: str,
+    temp_view_sources: Dict[str, Tuple[str, str]],
+    tables_by_uri: Dict[str, Dict[str, Any]],
+    attr_id_to_table_col: Dict[str, Tuple[str, str]],
+    exec_table_ids: Set[str],
+) -> int:
+  """Registers tables from Spark 3.1 `LogicalRelation` blocks when scans lack."""
+  blocks_by_num, parent_by_num = _parse_formatted_plan_topology(plan_text)
+  found = 0
+  for num, (header, body) in blocks_by_num.items():
+    if header != "LogicalRelation":
+      continue
+    args_clause = body
+    for line in body.splitlines():
+      if line.strip().startswith("Arguments:"):
+        args_clause = line.strip()[len("Arguments:") :].strip()
+        break
+    bracket = _extract_clause_bracket(args_clause, "")
+    if not bracket:
+      m_br = re.search(r"\[([^\]]+)\]", args_clause)
+      bracket = m_br.group(1) if m_br else ""
+    attr_refs = _ATTR_REF_RE.findall(bracket)
+    if not attr_refs:
+      continue
+
+    fmt = _extract_scan_format(args_clause.split(",", 1)[0], body)
+    uris = _extract_location_uris(body)
+
+    # Walk parent SubqueryAlias / View nodes to match `temp_view_sources`.
+    cur = parent_by_num.get(num)
+    visited: Set[str] = set()
+    while cur and cur not in visited and not uris:
+      visited.add(cur)
+      p_header, p_body = blocks_by_num.get(cur, ("", ""))
+      if p_header in _RELATION_BOUNDARY_OPS:
+        break
+      if p_header == "SubqueryAlias":
+        for line in p_body.splitlines():
+          if line.strip().startswith("Arguments:"):
+            alias = line.strip()[len("Arguments:") :].strip().strip("`").lower()
+            if alias in temp_view_sources:
+              v_fmt, v_uri = temp_view_sources[alias]
+              fmt = v_fmt or fmt
+              uris = [v_uri]
+              break
+      cur = parent_by_num.get(cur)
+
+    primary_uri = (
+        uris[0]
+        if uris
+        else f"inferred://{fmt}/exec_{exec_id}_{len(tables_by_uri)}"
+    )
+    schema_fields: List[Dict[str, Any]] = []
+    seen_names: Set[str] = set()
+    for idx, (raw_name, _) in enumerate(attr_refs):
+      c_name = clean_column_name(raw_name, idx)
+      if c_name not in seen_names:
+        seen_names.add(c_name)
+        schema_fields.append({"name": c_name, "type": "string", "nullable": True})
+
+    existing = tables_by_uri.get(primary_uri)
+    if existing is None:
+      table_id = f"table_{len(tables_by_uri)}_{fmt}"
+      existing = {
+          "table_id": table_id,
+          "source_uri": primary_uri,
+          "all_uris": list(uris) if uris else [primary_uri],
+          "format": fmt,
+          "schema": schema_fields,
+          "row_count": 0,
+          "size_bytes": 0,
+          "num_files": 1,
+          "filter_selectivity": 1.0,
+          "agg_reduction_ratio": None,
+          "cast_hints": {},
+          "try_cast_columns": [],
+          "filter_anchors": {},
+          "join_keys": {},
+          "group_by_columns": {},
+      }
+      tables_by_uri[primary_uri] = existing
+    else:
+      table_id = existing["table_id"]
+      seen_cols = {f["name"] for f in existing["schema"]}
+      for f in schema_fields:
+        if f["name"] not in seen_cols:
+          existing["schema"].append(f)
+          seen_cols.add(f["name"])
+
+    for idx, (raw_name, attr_id) in enumerate(attr_refs):
+      attr_id_to_table_col[attr_id] = (
+          table_id,
+          clean_column_name(raw_name, idx),
+      )
+    exec_table_ids.add(table_id)
+    found += 1
+  return found
+
+
+def _recover_pruned_relation_columns(
+    plan_text: str,
+    tables_by_uri: Dict[str, Dict[str, Any]],
+    attr_id_to_table_col: Dict[str, Tuple[str, str]],
+) -> None:
+  """Restores Catalyst-pruned columns from Analyzed Logical Plan `Relation`."""
+  if "Relation" not in plan_text or not tables_by_uri:
+    return
+  tables_by_id = {t["table_id"]: t for t in tables_by_uri.values()}
+  for line in plan_text.splitlines():
+    if not re.search(r"\bRelation\s*\[", line):
+      continue
+    bracket = _extract_clause_bracket(line, "Relation")
+    if not bracket:
+      continue
+    attr_refs = _ATTR_REF_RE.findall(bracket)
+    if not attr_refs:
+      continue
+    matched_tids = {
+        attr_id_to_table_col[aid][0]
+        for _, aid in attr_refs
+        if aid in attr_id_to_table_col
+    }
+    if len(matched_tids) != 1:
+      continue
+    tid = next(iter(matched_tids))
+    tbl = tables_by_id.get(tid)
+    if tbl is None:
+      continue
+    seen_cols = {f["name"] for f in tbl["schema"]}
+    for idx, (raw_name, aid) in enumerate(attr_refs):
+      c_name = clean_column_name(raw_name, idx)
+      if aid not in attr_id_to_table_col:
+        attr_id_to_table_col[aid] = (tid, c_name)
+      if c_name not in seen_cols:
+        tbl["schema"].append({
+            "name": c_name,
+            "type": "string",
+            "nullable": True,
+        })
+        seen_cols.add(c_name)
+
+
+def _propagate_project_aliases(
+    root_node: Optional[Dict[str, Any]],
+    formatted_blocks: Dict[str, List[str]],
+    plan_text: str,
+    attr_id_to_table_col: Dict[str, Tuple[str, str]],
+    attr_equiv: Dict[str, Set[str]],
+) -> None:
+  """Propagates attribute lineage across `Project` column renames/aliases."""
+  clauses: List[str] = []
+  for node in _walk_plan_nodes(root_node):
+    n_name = (node.get("nodeName") or "").strip()
+    if n_name == "Project" or n_name.startswith("Project "):
+      simple = node.get("simpleString") or ""
+      cl = _extract_clause_bracket(simple, "Project")
+      if cl:
+        clauses.append(cl)
+  for blk in formatted_blocks.get("Project") or []:
+    for lbl in ("Output", "Arguments"):
+      cl = _extract_clause_bracket(blk, lbl)
+      if cl:
+        clauses.append(cl)
+  for line in plan_text.splitlines():
+    if "Project [" in line or "Project[" in line:
+      cl = _extract_clause_bracket(line, "Project")
+      if cl:
+        clauses.append(cl)
+
+  alias_edges: List[Tuple[str, str]] = []
+  seen_edges: Set[Tuple[str, str]] = set()
+  for cl in clauses:
+    for item in split_top_level_commas(cl):
+      m_al = _SIMPLE_COL_ALIAS_RE.match(item)
+      if m_al:
+        edge = (m_al.group(2), m_al.group(4))
+        if edge[0] != edge[1] and edge not in seen_edges:
+          seen_edges.add(edge)
+          alias_edges.append(edge)
+
+  if not alias_edges:
+    return
+
+  changed = True
+  while changed:
+    changed = False
+    for src_id, dst_id in alias_edges:
+      if src_id in attr_id_to_table_col and dst_id not in attr_id_to_table_col:
+        attr_id_to_table_col[dst_id] = attr_id_to_table_col[src_id]
+        changed = True
+      if src_id in attr_id_to_table_col or src_id in attr_equiv:
+        for aid in (src_id, *list(attr_equiv.get(src_id, ()))):
+          if aid != dst_id and dst_id not in attr_equiv[aid]:
+            attr_equiv[aid].add(dst_id)
+            attr_equiv[dst_id].add(aid)
+            changed = True
+
+
 def _extract_sql_execution_plan(
     exec_id: int,
     rec: Dict[str, Any],
@@ -1782,12 +2222,17 @@ def _extract_sql_execution_plan(
     join_pairs: List[Tuple[Tuple[str, str], Tuple[str, str], Optional[int]]],
     agg_group_keys: List[Tuple[List[str], Optional[int]]],
     sinks_by_uri: Dict[str, Dict[str, Any]],
+    temp_view_sources: Optional[Dict[str, Tuple[str, str]]] = None,
+    app_info: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
   """Extracts scans, joins, aggregates, hints, and sinks for one SQL execution."""
   plan_text = rec["physical_plan_description"] or ""
   root_node = rec["spark_plan_info"]
   if _is_header_inference_probe(rec["description"], root_node, plan_text):
     return None
+
+  if temp_view_sources is not None:
+    _record_temp_view_sources(plan_text, root_node, temp_view_sources)
 
   formatted_blocks = _parse_formatted_blocks(plan_text)
   scan_block_idx: Dict[str, int] = collections.defaultdict(int)
@@ -1832,8 +2277,8 @@ def _extract_sql_execution_plan(
         exec_table_ids.add(tid)
         exec_scans_found += 1
 
-  # Record Union attribute equivalences so all unioned branches inherit
-  # join keys, grouping keys, cast hints, and filter metadata from branch 0.
+  # Record Union attribute equivalences and Project column-alias renames so all
+  # joined/grouped/unioned branches resolve back to underlying scan tables.
   for node in _walk_plan_nodes(root_node):
     if (node.get("nodeName") or "").strip() == "Union":
       children = node.get("children") or []
@@ -1849,6 +2294,10 @@ def _extract_sql_execution_plan(
             for b_id, o_id in zip(base_ids, other_ids):
               attr_equiv[b_id].add(o_id)
               attr_equiv[o_id].add(b_id)
+
+  _propagate_project_aliases(
+      root_node, formatted_blocks, plan_text, attr_id_to_table_col, attr_equiv
+  )
 
   # Pass 2: record operator row counts, scan filter selectivity (resetting at
   # non-row-preserving boundaries), and post-order join/agg block consumption.
@@ -1990,6 +2439,24 @@ def _extract_sql_execution_plan(
           exec_table_ids.add(tid)
           exec_scans_found += 1
 
+  if exec_scans_found == 0 and plan_text:
+    exec_scans_found += _register_logical_relation_scans(
+        exec_id,
+        plan_text,
+        temp_view_sources or {},
+        tables_by_uri,
+        attr_id_to_table_col,
+        exec_table_ids,
+    )
+
+  if plan_text:
+    _recover_pruned_relation_columns(
+        plan_text, tables_by_uri, attr_id_to_table_col
+    )
+    _propagate_project_aliases(
+        root_node, formatted_blocks, plan_text, attr_id_to_table_col, attr_equiv
+    )
+
   if exec_joins_found == 0 and plan_text:
     for line in plan_text.splitlines():
       if any(op in line for op in _JOIN_OPS):
@@ -2005,6 +2472,35 @@ def _extract_sql_execution_plan(
                   None,
               ))
               exec_joins_found += 1
+    if exec_joins_found == 0:
+      eq_join_re = re.compile(
+          r"\b([A-Za-z_][A-Za-z0-9_]*)#(\d+)L?\s*=\s*"
+          r"([A-Za-z_][A-Za-z0-9_]*)#(\d+)L?\b"
+      )
+      for blk in formatted_blocks.get("Join") or []:
+        for m_eq in eq_join_re.finditer(blk):
+          l_id, r_id = m_eq.group(2), m_eq.group(4)
+          if l_id in attr_id_to_table_col and r_id in attr_id_to_table_col:
+            join_pairs.append((
+                attr_id_to_table_col[l_id],
+                attr_id_to_table_col[r_id],
+                None,
+            ))
+            exec_joins_found += 1
+            for eq_l in sorted(attr_equiv.get(l_id, ())):
+              if eq_l in attr_id_to_table_col:
+                join_pairs.append((
+                    attr_id_to_table_col[eq_l],
+                    attr_id_to_table_col[r_id],
+                    None,
+                ))
+            for eq_r in sorted(attr_equiv.get(r_id, ())):
+              if eq_r in attr_id_to_table_col:
+                join_pairs.append((
+                    attr_id_to_table_col[l_id],
+                    attr_id_to_table_col[eq_r],
+                    None,
+                ))
 
   # Scope CAST hints, TRY_CAST flags, and Filter condition anchors by Catalyst
   # `#attr_id` (falling back to bare names only when no `#attr_id` is present).
@@ -2055,8 +2551,26 @@ def _extract_sql_execution_plan(
       tables_by_id[tid]["filter_anchors"][target_col] = merged
 
   for sink in _extract_sink_from_plan_text(
-      exec_id, plan_text, root_node, acc_tracker
+      exec_id,
+      plan_text,
+      root_node,
+      acc_tracker,
+      app_info,
+      exec_start_ms=_safe_int(rec.get("start_time_ms")),
   ):
+    prev_sink = sinks_by_uri.get(sink["sink_uri"])
+    if prev_sink is not None:
+      if sink.get("expected_rows") is None:
+        sink["expected_rows"] = prev_sink.get("expected_rows")
+      if not sink.get("volatile_columns") and prev_sink.get("volatile_columns"):
+        sink["volatile_columns"] = list(prev_sink["volatile_columns"])
+      if not sink.get("ordered") and prev_sink.get("ordered"):
+        sink["ordered"] = prev_sink["ordered"]
+        sink["sort_keys"] = list(prev_sink.get("sort_keys") or [])
+      if prev_sink.get("options"):
+        merged_opts = dict(prev_sink["options"])
+        merged_opts.update(sink.get("options") or {})
+        sink["options"] = merged_opts
     sinks_by_uri[sink["sink_uri"]] = sink
 
   return {
@@ -2155,6 +2669,7 @@ def parse_event_log(path_or_uri: str) -> Dict[str, Any]:
   join_pairs: List[Tuple[Tuple[str, str], Tuple[str, str], Optional[int]]] = []
   agg_group_keys: List[Tuple[List[str], Optional[int]]] = []
   sinks_by_uri: Dict[str, Dict[str, Any]] = {}
+  temp_view_sources: Dict[str, Tuple[str, str]] = {}
   sql_summaries: List[Dict[str, Any]] = []
 
   for exec_id in sorted(sql_raw):
@@ -2168,6 +2683,8 @@ def parse_event_log(path_or_uri: str) -> Dict[str, Any]:
         join_pairs,
         agg_group_keys,
         sinks_by_uri,
+        temp_view_sources,
+        app_info,
     )
     if summary is not None:
       sql_summaries.append(summary)
