@@ -8,7 +8,7 @@ description: This skill helps the agent generate or update orchestration pipelin
   This skill also helps deploy and trigger orchestration pipelines.
 license: Apache-2.0
 metadata:
-  version: v9
+  version: v10
   publisher: google
 ---
 
@@ -75,7 +75,7 @@ environments:
   <environment_name>: # e.g., dev, prod
     project: <PROJECT_ID>
     region: <REGION>
-    composer_environment: <COMPOSER_ENVIRONMENT_NAME>
+    composer_environment: <COMPOSER_ENVIRONMENT_NAME> # Required; real name, not a placeholder
     gcs_bucket: "" # Optional
     artifact_storage:
       bucket: <ARTIFACT_BUCKET_NAME>
@@ -184,6 +184,15 @@ environments:
     `pypiPackages`), otherwise DAG parsing fails at runtime (e.g.,
     `no field named "retryPolicy"`).
 
+    **`composer_environment` is required for orchestration pipelines:** Every
+    orchestration environment entry in `deployment.yaml` (any entry defining
+    `pipelines:`) **MUST** set a real, non-empty `composer_environment`. If no
+    compatible Cloud Composer environment is found, **stop** and ask the user to
+    provide or create one—do **not** omit `composer_environment` or leave it
+    empty, `null`, or a placeholder like `YOUR_COMPOSER`. *(Only
+    `resources:`-only provisioning entries without `pipelines:` may omit
+    `composer_environment` for `validate` and `deploy --local`.)*
+
 -   **Artifact Storage & Placeholders:** Always **ask the user** for the
     `artifact_storage` bucket name (replacing `YOUR_BUCKET` and all `"<YOUR_*>"`
     placeholders from `init`) and remove associated `# TODO:` comments.
@@ -276,8 +285,9 @@ already-deployed pipeline, skip Step 6 and find `<BUNDLE_ID>` via
 
 ## Definition of Done
 
--   `deployment.yaml` and the orchestration pipeline YAML exist at workspace
-    root, every schedule includes `endTime`, and
+-   `deployment.yaml` (with a real, non-empty `composer_environment` on every
+    orchestration entry defining `pipelines:`) and the orchestration pipeline
+    YAML exist at workspace root, every schedule includes `endTime`, and
     `gcloud beta orchestration-pipelines validate --environment=<ENV_NAME>`
     passes (exit code `0`).
 -   If **deploy** requested: `deploy --local` returned a version/bundle ID.
