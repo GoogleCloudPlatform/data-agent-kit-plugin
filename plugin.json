@@ -10,7 +10,15 @@
   "homepage": "https://cloud.google.com/products/data-agent-kit",
   "extensions": {
     "com.openai": {
-      "hooks": "./.codex-plugin/hooks.json"
+      "hooks": "./.codex-plugin/hooks.json",
+      "interface": {
+        "displayName": "Data Agent Kit",
+        "shortDescription": "MCP servers and skills for Google Data Cloud",
+        "longDescription": "This plugin provides a specialized suite of skills for data engineers and database practitioners working on Google Cloud. It acts as an expert assistant, allowing you to use natural language prompts in your preferred coding agent to architect complex data pipelines, transform data with dbt, write Spark and BigQuery SQL notebooks, and orchestrate end-to-end workflows across GCP's data ecosystem.",
+        "category": "Developer Tools",
+        "developerName": "Google LLC",
+        "websiteURL": "https://cloud.google.com/products/data-agent-kit"
+      }
     }
   }
 }
