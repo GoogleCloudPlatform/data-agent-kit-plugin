@@ -14,14 +14,13 @@
 
 name: Validate Skills
 
+# Run unconditionally on PRs and pushes to main so every PR emits a single
+# required `skills-validate` check without a colliding fallback workflow.
 on:
   push:
-    paths:
-      - "skills/**"
+    branches: [ main ]
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-    paths:
-      - "skills/**"
 
 permissions:
   contents: read
