@@ -13,7 +13,7 @@ description: >-
   health, bottlenecks, and autoscaling analysis.
 license: Apache-2.0
 metadata:
-  version: v8
+  version: v9
   publisher: google
 ---
 
@@ -160,6 +160,11 @@ Follow the steps below:
 Use this section when the user has selected a Google-provided template (Classic
 or Flex) and you need to configure it.
 
+> [!IMPORTANT] Before drafting or finalizing any `gcloud dataflow` command for a
+> Google-provided template (including design answers that include a command),
+> you MUST read [template_launch_checklist.md][launch-checklist] for required
+> starting flags, standalone pre-launch checks, and parameter rules.
+
 -   **Step 1: Get template metadata**
 
     -   Identify template type:
@@ -249,7 +254,8 @@ resources are prepared to prevent job failures:
     BigQuery have a parameter for redirecting failed records (e.g.,
     `badRecordsOutputTable` or `outputDeadletterTable`). Some templates attempt
     to auto-create this table. However, pre-creating it is a best practice. This
-    ensures correct schema and permissions.
+    ensures correct schema and permissions. Exception: `PubSub_to_BigQuery_Flex`
+    auto-creates its error table on the first bad record; do not pre-create it.
     *   **How to Determine the Error Schema**: Trace the schema definition in
         the public [DataflowTemplates GitHub repository][df-templates-repo]:
         1.  Locate the source code or README for the template you are using
@@ -258,8 +264,9 @@ resources are prepared to prevent job failures:
             `badRecordsOutputTable` or `outputDeadletterTable`).
         3.  Search the source code to see how the schema is defined or loaded
             for that parameter:
-            *   **Example (Code Reference)**: In `PubSubToBigQuery.java`, the
-                schema is set using
+            *   **Example (Code Reference)**: For templates that require
+                pre-creation, trace the schema the same way
+                `PubSubToBigQuery.java` loads it via
                 `ResourceUtils.getDeadletterTableSchemaJson()`. Tracing
                 `ResourceUtils.java` shows it loads the schema from
                 [streaming_source_deadletter_table_schema.json on GitHub][deadletter-schema].
@@ -305,9 +312,13 @@ pipeline).
 
 1.  **Construct Launch Command**: Draft the full launch command based on the
     pipeline type (e.g., `gcloud dataflow flex-template run` or
-    `python main.py --runner=DataflowRunner`). When launching a Google-provided
-    template, ensure workers default to private IP configuration unless
-    specified otherwise. Verify target project permissions.
+    `python main.py --runner=DataflowRunner`). Verify target project
+    permissions. When launching a Google-provided template, you MUST follow
+    [template_launch_checklist.md][launch-checklist] first (present one command
+    using verified project resources; default to private IPs with Private Google
+    Access; pass `--region`, a dedicated `--service-account-email`,
+    `--subnetwork`, `--additional-experiments=block_project_ssh_keys`, and
+    `--enable-streaming-engine` for streaming jobs).
 2.  **Mandatory Pre-Launch Confirmation**: Present the *entire* drafted command
     to the user at once. Explain the purpose of all parameters (including
     experimental flags) and allow the user to review and correct the command as
@@ -328,12 +339,21 @@ Use this section to monitor the progress of a running Dataflow job.
     minutes, unless specified otherwise by the user.
 -   **Note**: Do NOT perform data check queries on the sink until the job has
     reached a stable `RUNNING` or `DONE` state.
+-   `RUNNING` does not prove a job is working: about 2 minutes after launch,
+    check job error logs. If the job failed, stalls, or writes nothing, check
+    [launch_failures.md][launch-failures] before changing anything.
 
 ## Diagnostics & Troubleshooting
 
 > [!IMPORTANT] YOU MUST use this section when the user asks about performance of
 > their Dataflow pipelines. This can be used to debug issues like pipeline
 > slowness, pipeline failures, etc.
+
+Diagnosing a job is read-only: do not cancel, drain, update, relaunch, or
+rebuild a launch command unless the user asks. For launch failures or jobs stuck
+in `RUNNING` without progress, use the `gcloud` commands and lookup entries in
+[launch_failures.md][launch-failures] first. Never print an access token or
+write one to a file.
 
 ### Task Execution Workflow
 
@@ -445,3 +465,5 @@ Use this section to monitor the progress of a running Dataflow job.
 [reporting-findings]: references/reporting_findings.md
 [beam-ml-framework]: references/beam_ml_framework.md
 [accelerators]: references/accelerators.md
+[launch-checklist]: references/template_launch_checklist.md
+[launch-failures]: references/launch_failures.md
