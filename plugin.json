@@ -7,5 +7,10 @@
     "name": "Google LLC",
     "email": "data-agent-kit@google.com"
   },
-  "homepage": "https://cloud.google.com/products/data-agent-kit"
+  "homepage": "https://cloud.google.com/products/data-agent-kit",
+  "extensions": {
+    "com.openai": {
+      "hooks": "./.codex-plugin/hooks.json"
+    }
+  }
 }
