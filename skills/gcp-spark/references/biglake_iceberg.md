@@ -36,13 +36,19 @@ df = spark.read.format("iceberg").load("`<CATALOG_NAME>`.<NAMESPACE_NAME>.<TABLE
 > the Session Template is redundant and can cause duplicate extension
 > registration.
 
+The same applies to Spark SQL query files (`.sql` files with a
+`@datacloud.settings` header): the session is created from the Runtime Profile
+in the header, so do NOT add catalog configuration to the file. See
+`references/spark_sql_query_files.md`.
+
 #### Locating the Session Template and Catalog Name
 
 Use this high-level routing algorithm to determine `<TEMPLATE_ID>` and
 `<CATALOG_NAME>`:
 
--   **If `<TEMPLATE_ID>` is already known** (passed in prompt or present in
-    existing code): go to **Case 1: Known Session Template**.
+-   **If `<TEMPLATE_ID>` is already known** (passed in prompt, present in
+    existing code, or in `connectionInfo.sessionTemplate` of a
+    `@datacloud.settings` header): go to **Case 1: Known Session Template**.
 -   **If `<TEMPLATE_ID>` is unknown** (only table name, Dataplex entry, or
     warehouse is known): go to **Case 2: Unknown Session Template**.
 -   **If no template matches or input is incomplete**: go to **Case 3: No
