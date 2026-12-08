@@ -3,7 +3,7 @@
 # Working with `kcmd` (`references/navigate.md`)
 
 This workflow uses exactly three `kcmd` commands: `init`, `pull`, and `push`.
-All authoring happens by editing OKF v0.2 files under `bundle/` directly.
+All authoring happens by editing OKF v0.3/v0.2 files under `bundle/` directly.
 
 --------------------------------------------------------------------------------
 
@@ -16,8 +16,8 @@ directory contains:
 ```
 <workspace>/
 ├── catalog.yaml               # Workspace manifest (scope + layout: okf). Do not edit by hand.
-└── bundle/                    # Portable OKF v0.2 markdown bundle (EDIT FILES HERE; no <id>/<p>/<l>/ prefix)
-    ├── index.md               # Optional untyped OKF v0.2 index (frontmatter at most okf_version: "0.2"; keep untyped or remove stub; NEVER add type: alongside agents.md)
+└── bundle/                    # Portable OKF v0.3/v0.2 markdown bundle (EDIT FILES HERE; no <id>/<p>/<l>/ prefix)
+    ├── index.md               # Optional untyped OKF index (bundle metadata only: okf_version: "0.3"|"0.2", title, description, license, x-*; NEVER add type: alongside agents.md)
     ├── _links.yaml            # EntryLinks (reference -> source system entry, e.g. @bigquery, related -> index/child + concept/table + joined tables, definition -> @dataplex)
     ├── agents.md              # Entry ID: agents (type: Context Set or Knowledge Base Root)
     ├── assets.md              # Entry ID: assets (extra.resource.parent: agents)
@@ -41,10 +41,11 @@ layout: okf
     Never nest files under `bundle/<id>/<project>/<location>/` when authoring
     new bundles (though if a pre-pulled workspace on disk already uses an older
     directory layout, keep its existing paths intact on targeted edits).
--   Keep repo-level non-concept `.md` files (`README.md`, `CONTRIBUTING.md`)
-    outside `bundle/` so `kcmd` scans only bundle files (in OKF v0.2 every `.md`
-    file in the bundle other than `index.md` / `log.md` is a concept and needs
-    `type:`, §3.1).
+-   Keep repo-level non-concept `.md` files (`README.md`, `CONTRIBUTING.md`,
+    `CHANGELOG.md`, `LICENSE.md`) outside `bundle/`: OKF v0.3 readers ignore
+    untyped `.md` files (§3.1), but `kcmd` requires `type:` on every `.md` file
+    under `bundle/` other than `index.md` / `log.md` and fails the push
+    otherwise.
 -   **Never edit `catalog.yaml` (or a `.kcmd/` folder, if present) by hand.**
     Re-running `kcmd init` for the same scope keeps existing keys and comments
     in `catalog.yaml`.
@@ -112,18 +113,17 @@ yourself: the forced forms of `pull` and `push` each discard someone's work.
     checks only the entries and links that changed since the last pull or push
     (an unchanged workspace reports "nothing to push"), checks a brand-new
     context set only locally, skips some link checks, and never checks for
-    orphan pages, inline links to missing pages, or whether someone else changed
-    the published context set since your pull. Your Tier-1 checklist
-    (`references/validate.md` Step 3.2) covers the whole bundle; report the two
-    separately.
+    orphan pages, local `.md` hyperlinks, dangling path fields, or whether
+    someone else changed the published context set since your pull. Your Tier-1
+    checklist (`references/validate.md` Step 3.2) covers the whole bundle;
+    report the two separately.
 -   **Links and local file rendering across `kcmd` versions.** `kcmd` reads and
     writes `bundle/_links.yaml` (and also reads frontmatter `links` /
     `extra.links` / `x-kcmd.links`); some versions may re-render pages, scaffold
     `index.md`, or move links into page frontmatter (`extra.links`) and delete
     `_links.yaml` on push/pull. Always check both `_links.yaml` and page
-    frontmatter when reading an existing bundle, use the target's title as link
-    text when you can, and suggest the user commit or back up the workspace
-    before publishing.
+    frontmatter when reading an existing bundle, and suggest the user commit or
+    back up the workspace before publishing.
 -   **The entry group is created as a context set on the first push.**
     `kcmd init` and the dry run don't create anything in Knowledge Catalog. When
     the context set doesn't exist yet, the first `kcmd push` creates the entry

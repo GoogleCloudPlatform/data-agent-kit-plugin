@@ -2,7 +2,7 @@
 name: curate-context
 description: >-
   Creates, imports, pulls, edits, repairs, or publishes a Knowledge Catalog (KC) context set as
-  Open Knowledge Format (OKF v0.2) markdown under `bundle/` with `kcmd`, for BigQuery, Spanner,
+  Open Knowledge Format (OKF v0.3) markdown under `bundle/` with `kcmd`, for BigQuery, Spanner,
   BigLake, Cloud SQL, AlloyDB, or Hive Metastore. Load FIRST whenever creating, importing, pulling,
   editing, repairing, or publishing a context set or OKF bundle/folder, or using `kcmd`, before
   running `kcmd` (never unscoped `kcmd` from pip/npx or unconfirmed `./kcmd`) or editing files:
@@ -14,7 +14,7 @@ description: >-
   data questions.
 license: Apache-2.0
 metadata:
-  version: v4
+  version: v7
   publisher: google
 ---
 
@@ -27,13 +27,13 @@ holds table-context pages (with grounded SQL in their `queries` aspect),
 knowledge-base documents, an `agents` root page, and the links between them in
 `bundle/_links.yaml`: `reference` links to the source tables' system entries,
 `related` links between pages, and `definition` links to existing glossary
-terms. You author it as an **Open Knowledge Format (OKF v0.2)** bundle directly
-under `bundle/`, with `catalog.yaml` at the workspace root. One context set can
-cover tables from several engines
-([references/source_engines.md](references/source_engines.md)). The OKF spec is
-at
-`https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md`;
-"OKF v0.2 §N" below refers to its sections.
+terms. You author it as an **Open Knowledge Format (OKF v0.3)** bundle directly
+under `bundle/` (backward-compatible with OKF v0.2 bundles), with `catalog.yaml`
+at the workspace root. One context set can cover tables from several engines
+([references/source_engines.md](references/source_engines.md)). The canonical
+OKF spec is at
+`https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md`;
+"OKF v0.3 §N" below refers to its sections.
 
 Instead of calling per-entry CLI subcommands to author each entry one by one,
 you **write and edit the OKF `.md` files and `bundle/_links.yaml` directly**,
@@ -89,18 +89,39 @@ entry/aspect, or an aggregate / bounded profiling query you actually ran in this
 session (cite which) — or it stays out of the pages and goes under **Open
 questions** in the plan:
 
--   **Column meanings (NEVER gloss from column names).** Always inspect the
-    table schema (`lookup_entry` with `view: "ALL"` via the Knowledge Catalog
-    MCP, the engine's schema read in `references/source_engines.md`, or provided
-    schema files) before writing column tables. Never infer, paraphrase, or
-    restate a column's meaning from its name alone (for example turning
-    `<noun>_<qualifier>` into `"The <qualifier> of the <noun>"`, or expanding
-    abbreviations or units implied by a name). If a column has no description in
-    the schema and no document defines what it is or contains, write the exact
-    literal text `No description in source.` in the description cell (optionally
-    followed by values observed from an aggregate query you ran, or a quoted,
-    cited formula or filter where a document uses the column without defining
-    it).
+-   **Column meanings (delta-only; NEVER gloss from column names).** Always
+    inspect the table schema (`lookup_entry` with `view: "ALL"` via the
+    Knowledge Catalog MCP, the engine's schema read in
+    `references/source_engines.md`, or provided schema files) before writing
+    column tables. Never infer, paraphrase, or restate a column's meaning from
+    its name alone (for example turning `<noun>_<qualifier>` into
+    `"The <qualifier> of the <noun>"`, or expanding abbreviations or units
+    implied by a name). Keep `Table Context` pages **delta-only** over the
+    physical schema and structured graph: list only columns that add grounded
+    business semantics, rules, durable enum/status values, or caveats, and omit
+    undocumented pass-through columns rather than padding the table with
+    `No description in source.` rows (use `No description in source.` only when
+    the user explicitly requests a full column inventory).
+-   **Draft for review (Proposal Mode).** Never invent or publish ungrounded
+    business knowledge. When the user asks you to draft, enrich, or propose
+    content where documentation is thin or incomplete (descriptions, business
+    rules, metric or concept definitions, joins, caveats, or starter SQL), take
+    initiative instead of refusing or asking them to write everything from
+    scratch. Inspect the available schema, docs, query history, and—when
+    permitted—bounded sample data, then show what you drafted in the plan as a
+    labeled **Proposed drafts for review** block, apart from grounded facts and
+    with what each item is based on. One plan approval confirms the block; the
+    user can edit or drop any item, and no extra confirmation round is needed.
+    Write a proposed item into `bundle/` only after the user confirms or edits
+    it, citing their confirmation as the source; until then it stays an open
+    question in the plan and is never written.
+-   **Durable findings only (no point-in-time snapshot trivia).** Record only
+    durable semantic facts (allowed enum/status value sets, key
+    uniqueness/grain, structural invariants, or real data-quality caveats).
+    Never write point-in-time row counts, per-category counts, null-rate
+    percentages, dated load/staging checks, or small-sample trivia (such as
+    "NULL in all 10 sampled rows" or "3.1% nulls on 2026-10-18") into durable
+    pages — whether observed from profiling or mentioned in a source note.
 -   **Value sets, thresholds, and cutoffs** (allowed values of a status or
     category column, numeric lower/upper bounds, time windows).
 -   **Prescriptive rules and edge-case interpretations** ("should filter /
@@ -278,10 +299,10 @@ run it even when the user asks you not to run live queries.
     frontmatter):** Our progressive-disclosure layout (`bundle/agents.md`,
     `bundle/assets.md`, `bundle/assets/<engine>/<container>.md`,
     `bundle/documents.md`) is the default when creating a new context set from
-    scratch, **never a forced requirement**. When importing an existing OKF v0.2
-    bundle (any folder the user names or that holds OKF pages, recognized by
-    content rather than folder name) or when a user has their own OKF folder
-    structure:
+    scratch, **never a forced requirement**. When importing an existing OKF v0.3
+    or v0.2 bundle (any folder the user names or that holds OKF pages,
+    recognized by content rather than folder name) or when a user has their own
+    OKF folder structure:
     -   In the Gate 1 plan, map each bundle file to the entry it becomes (see
         `references/kc_constructs/SUBSKILL.md` §2 for how SQL pages and
         `Attested Computation` pages map to the `queries` aspect when fitting
@@ -295,23 +316,27 @@ run it even when the user asks you not to run live queries.
         (`agents.md`, `assets.md`, `documents.md`, container pages), fold SQL
         and `Attested Computation` pages into the main table page's `queries`
         aspect and delete those page files, and delete files the new layout
-        replaces (such as an untyped `index.md` once `agents.md` exists). The
-        Gate 1 plan lists every move, rename, and deletion, and suggests
-        committing or backing up the folder first.
-    -   **Preserve upstream OKF v0.2 metadata & wording losslessly:** When
-        importing or editing existing OKF pages, preserve all upstream OKF v0.2
-        provenance, trust, lifecycle, and extension frontmatter keys
+        replaces (such as subdirectory `index.md` listings). Keep the root
+        `index.md` untyped with its frontmatter verbatim (bundle metadata such
+        as `okf_version`, `license`, `x-*`; `SUBSKILL.md` §1), updating only its
+        listing to the pages' new paths. The Gate 1 plan lists every move,
+        rename, and deletion, and suggests committing or backing up the folder
+        first.
+    -   **Preserve upstream OKF v0.3/v0.2 metadata & wording losslessly:** When
+        importing or editing existing OKF pages, preserve all upstream OKF
+        provenance, trust, lifecycle (`status`, `superseded_by`, `stale_after`),
+        and `x-*` extension frontmatter keys
         (`references/kc_constructs/SUBSKILL.md` §2) and body caveats / `[^id]`
         footnotes verbatim (without fabricating a
-        `dataplex-types.global.certification` aspect or an ungrounded
-        `stale_after` date), and enrich thin table pages append-only using
-        verified schema or profile sources.
+        `dataplex-types.global.certification` aspect, forging `verified`
+        timestamps, or inventing an ungrounded `stale_after` date), and enrich
+        thin table pages append-only using verified schema or profile sources.
     -   If they choose to keep their directory structure, edit their files in
         place and preserve their folders, entry paths (including
         `Attested Computation` pages and non-`.md` assets), and wording as-is
         without forcing progressive-disclosure index pages. Keep repo-level
-        non-concept `.md` files (`README.md`, `CONTRIBUTING.md`) outside
-        `bundle/` when pushing with `kcmd`.
+        non-concept `.md` files (`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`,
+        `LICENSE.md`) outside `bundle/` when pushing with `kcmd`.
 -   **Ask local-only or publishable when creating a new context set without a
     remote scope:** If no local OKF files exist and the user hasn't said, ask in
     your Gate 1 plan: *"Do you want (a) local files only, or (b) files linked to
@@ -397,7 +422,7 @@ Commands, flags, file names like `catalog.yaml`, and placeholders like
     [references/kc_constructs/SUBSKILL.md](references/kc_constructs/SUBSKILL.md)
     and
     [references/kc_constructs/output_contract.md](references/kc_constructs/output_contract.md)**
-    before writing or editing under `bundle/` (OKF v0.2 frontmatter,
+    before writing or editing under `bundle/` (OKF v0.3/v0.2 frontmatter,
     progressive-disclosure hierarchy, link syntax, and `bundle/_links.yaml`).
 3.  **Read [references/validate.md](references/validate.md)** when running
     Tier-1 / Tier-2 validation or repairing an existing bundle.
