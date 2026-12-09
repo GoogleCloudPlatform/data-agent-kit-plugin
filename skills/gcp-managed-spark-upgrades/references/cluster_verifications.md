@@ -2,6 +2,15 @@
 
 How to run the optional verification (SKILL.md Step 2) for a cluster job: a temporary cluster on the target image runs the upgraded job with redirected output, and is then deleted. Start only after the Step 2 gate in SKILL.md passes.
 
+> [!NOTE]
+>
+> When production input data is inaccessible (for example, in test or staging
+> environments) or when the user asks for synthetic input data generation at a
+> target scale (`1mb`–`1tb`), follow
+> [synthetic_data_generation.md](synthetic_data_generation.md) alongside the
+> cluster flag rules below. Synthetic data generation requires a Spark event log
+> from the workload.
+
 ## V1. Gather and confirm the configuration
 
 - **Project and region:** `--project=<PROJECT_ID> --region=<REGION>`.
