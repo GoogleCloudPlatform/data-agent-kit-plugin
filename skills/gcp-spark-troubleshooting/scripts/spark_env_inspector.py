@@ -25,7 +25,10 @@ Collects factual Google Cloud environment metadata across three planes:
     (with optional `--target_port` matching), effective hierarchical, network,
     and system firewall policy rules, Cloud DNS private zone bindings, and,
     with `--target_port`, a first-match firewall verdict for one connection
-    that reports `INDETERMINATE` when a rule cannot be evaluated.
+    that reports `INDETERMINATE` when a rule cannot be evaluated. With
+    `--target_ip`, egress connections also get a route verdict (the subnet,
+    peering, static, dynamic, or Private Service Connect route that carries
+    the traffic, or `NO_ROUTE`) and a summary of the blocking parts.
   * `classpath`: Dataproc runtime/image version, mapped Spark and Scala binary
     versions, attached JARs/packages with detected Scala (`_2.12` / `_2.13`)
     and Spark (`spark-3.5`, `-3.5_2.13`) versions compared with the runtime,
@@ -41,6 +44,7 @@ Written against the Python standard library only.
 """
 
 import argparse
+import datetime
 import ipaddress
 import itertools
 import json
@@ -108,6 +112,29 @@ _IMPLIED_RULE_PRIORITY = 65535
 _MAX_FIREWALL_ORDERINGS = 720
 _MAX_UNEVALUATED_RULES_SHOWN = 10
 _PROTOCOL_NUMBERS = {"tcp": "6", "udp": "17"}
+# Route verdict for one egress destination (`--target_ip`).
+_ROUTE_ROUTED = "ROUTED"
+_ROUTE_NO_ROUTE = "NO_ROUTE"
+_ROUTE_INDETERMINATE = "INDETERMINATE"
+_DEFAULT_INTERNET_GATEWAY = "default-internet-gateway"
+# Tie-breaker between routes with the same destination prefix and priority.
+_ROUTE_SOURCE_RANK = {
+    "subnet": 0,
+    "psc_endpoint": 1,
+    "static": 2,
+    "peering": 3,
+    "dynamic": 4,
+    "internet_gateway": 5,
+}
+# Next-hop fields of a static route, in the order they are reported.
+_STATIC_NEXT_HOP_FIELDS = (
+    ("nextHopVpnTunnel", "VPN tunnel"),
+    ("nextHopInterconnectAttachment", "Interconnect attachment"),
+    ("nextHopIlb", "internal load balancer"),
+    ("nextHopInstance", "instance"),
+    ("nextHopIp", "IP address"),
+    ("nextHopHub", "Network Connectivity Center hub"),
+)
 _HIERARCHY_POLICY_TYPES = ("HIERARCHY",)
 _SYSTEM_POLICY_TYPES = ("SYSTEM", "SYSTEM_GLOBAL", "SYSTEM_REGIONAL")
 _GLOBAL_NETWORK_POLICY_TYPES = ("NETWORK",)
@@ -312,6 +339,226 @@ def redact_args(raw_args: List[str]) -> List[str]:
   return sanitized
 
 
+_RFC3339_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$"
+)
+_NOT_FOUND_RE = re.compile(
+    r"(?:\bnot_found\b|\bwas not found\b|\bnot found\b|\bhttp\s*404\b"
+    r"|\b404\s+not\s+found\b)",
+    re.IGNORECASE,
+)
+
+
+def _is_not_found_error(msg: str) -> bool:
+  detail = msg.split(":", 1)[1] if ":" in msg else msg
+  return bool(_NOT_FOUND_RE.search(detail))
+
+
+def _parse_rfc3339(ts: str) -> Optional[datetime.datetime]:
+  """Parses an RFC3339 timestamp (including nanosecond precision) to UTC."""
+  match = _RFC3339_RE.match(ts.strip())
+  if not match:
+    return None
+  base, frac, tz = match.groups()
+  base = base.replace(" ", "T")
+  frac_part = f".{frac[:6].ljust(6, '0')}" if frac else ""
+  tz_part = "+00:00" if tz == "Z" else tz
+  try:
+    dt = datetime.datetime.fromisoformat(f"{base}{frac_part}{tz_part}")
+  except ValueError:
+    return None
+  return dt.astimezone(datetime.timezone.utc)
+
+
+def _job_latest_timestamp(job_dict: Dict[str, Any]) -> str:
+  """Returns the latest valid stateStartTime from a Dataproc job resource."""
+  candidates: List[Tuple[datetime.datetime, str]] = []
+  for item in _list_field(job_dict, "statusHistory"):
+    ts = _str_field(item, "stateStartTime")
+    dt = _parse_rfc3339(ts) if ts else None
+    if dt is not None:
+      candidates.append((dt, ts))
+  status_ts = _str_field(_dict_field(job_dict, "status"), "stateStartTime")
+  status_dt = _parse_rfc3339(status_ts) if status_ts else None
+  if status_dt is not None:
+    candidates.append((status_dt, status_ts))
+  if not candidates:
+    return ""
+  candidates.sort(key=lambda pair: pair[0])
+  return candidates[-1][1]
+
+
+def _image_version_is_2_2_or_newer(image_version: str) -> bool:
+  match = re.match(r"^(\d+)\.(\d+)", image_version.strip())
+  if not match:
+    return False
+  return (int(match.group(1)), int(match.group(2))) >= (2, 2)
+
+
+def _audit_entry_cluster_uuid(entry: Dict[str, Any]) -> str:
+  """Extracts clusterUuid from a CreateCluster Cloud Audit Log entry."""
+  res_labels = _dict_field(_dict_field(entry, "resource"), "labels")
+  payload = _dict_field(entry, "protoPayload")
+  response = _dict_field(payload, "response")
+  request_cluster = _dict_field(_dict_field(payload, "request"), "cluster")
+  for candidate in (
+      _str_field(res_labels, "cluster_uuid"),
+      _str_field(_dict_field(response, "metadata"), "clusterUuid"),
+      _str_field(response, "clusterUuid"),
+      _str_field(_dict_field(payload, "metadata"), "clusterUuid"),
+      _str_field(request_cluster, "clusterUuid"),
+  ):
+    if candidate:
+      return candidate
+  return ""
+
+
+def _recover_deleted_cluster_from_audit_log(
+    project: str,
+    region: str,
+    cluster_name: str,
+    job_dict: Dict[str, Any],
+    runner: CommandRunner,
+    warnings: List[str],
+) -> Optional[Dict[str, Any]]:
+  """Recovers creation-time cluster config from CreateCluster Cloud Audit Logs.
+
+  When a Dataproc cluster has been deleted, `clusters describe` returns
+  NOT_FOUND. Cloud Admin Activity Audit Logs retain `CreateClusterRequest`
+  payloads for 400 days and preserve serviceAccount, OAuth scopes, network,
+  encryption, imageVersion, optionalComponents, and properties set at creation.
+
+  Args:
+    project: Workload project ID.
+    region: Workload region.
+    cluster_name: Deleted cluster name from `placement.clusterName`.
+    job_dict: Dataproc job resource returned by `jobs describe`.
+    runner: gcloud command runner.
+    warnings: Receives audit-log query errors if `logging read` fails or returns
+      invalid JSON; untouched when the query succeeds with no entries.
+
+  Returns:
+    A synthesized cluster dict tagged with
+    `_cluster_source="create_cluster_audit_log"`, or None if no matching
+    CreateCluster audit log entry could be read.
+  """
+  resource_name = f"projects/{project}/regions/{region}/clusters/{cluster_name}"
+  filter_parts = [
+      'protoPayload.serviceName="dataproc.googleapis.com"',
+      (
+          '(protoPayload.methodName="google.cloud.dataproc.v1.ClusterController.CreateCluster"'
+          ' OR protoPayload.methodName="google.cloud.dataproc.v1beta2.ClusterController.CreateCluster")'
+      ),
+      (
+          f"(protoPayload.resourceName={json.dumps(resource_name)}"
+          ' OR (resource.type="cloud_dataproc_cluster"'
+          f" AND resource.labels.cluster_name={json.dumps(cluster_name)}"
+          f" AND resource.labels.region={json.dumps(region)}))"
+      ),
+  ]
+  job_ts = _job_latest_timestamp(job_dict)
+  if job_ts:
+    filter_parts.append(f"timestamp<={json.dumps(job_ts)}")
+
+  cmd = [
+      "logging",
+      "read",
+      " AND ".join(filter_parts),
+      f"--project={project}",
+      "--order=desc",
+      "--limit=10",
+  ]
+  if not job_ts:
+    cmd.append("--freshness=400d")
+
+  log_warnings: List[str] = []
+  entries = _run_gcloud_json(
+      runner,
+      cmd,
+      log_warnings,
+      f"logging read CreateCluster '{cluster_name}'",
+      fatal=False,
+  )
+  if entries is None:
+    warnings.extend(log_warnings)
+    return None
+  if not isinstance(entries, list) or not entries:
+    return None
+
+  op_uuid_map: Dict[str, str] = {}
+  failed_ops: Set[str] = set()
+  for entry in entries:
+    if not isinstance(entry, dict):
+      continue
+    op_id = _str_field(_dict_field(entry, "operation"), "id")
+    uuid = _audit_entry_cluster_uuid(entry)
+    if op_id and uuid and op_id not in op_uuid_map:
+      op_uuid_map[op_id] = uuid
+    status_code = _dict_field(_dict_field(entry, "protoPayload"), "status").get(
+        "code"
+    )
+    if op_id and status_code not in (None, 0, "0", ""):
+      failed_ops.add(op_id)
+
+  candidates: List[Tuple[str, Dict[str, Any]]] = []
+  for entry in entries:
+    if not isinstance(entry, dict):
+      continue
+    payload = _dict_field(entry, "protoPayload")
+    status_code = _dict_field(payload, "status").get("code")
+    if status_code not in (None, 0, "0", ""):
+      continue
+    op_id = _str_field(_dict_field(entry, "operation"), "id")
+    if op_id and op_id in failed_ops:
+      continue
+    req_cluster = _dict_field(payload, "request").get("cluster")
+    if not isinstance(req_cluster, dict):
+      continue
+    cand_uuid = _audit_entry_cluster_uuid(entry) or op_uuid_map.get(op_id, "")
+    candidates.append((cand_uuid, req_cluster))
+
+  if not candidates:
+    return None
+
+  job_cluster_uuid = _str_field(
+      _dict_field(job_dict, "placement"), "clusterUuid"
+  )
+  selected: Optional[Dict[str, Any]] = None
+  if job_cluster_uuid:
+    for cand_uuid, req_cluster in candidates:
+      if cand_uuid == job_cluster_uuid:
+        selected = req_cluster
+        break
+    if selected is None:
+      for cand_uuid, req_cluster in candidates:
+        if not cand_uuid:
+          selected = req_cluster
+          break
+  else:
+    selected = candidates[0][1]
+
+  if selected is None:
+    return None
+
+  raw_cfg = _dict_field(selected, "config")
+  cfg = dict(raw_cfg)
+  gce_cfg = dict(_dict_field(raw_cfg, "gceClusterConfig"))
+  image_ver = _str_field(_dict_field(raw_cfg, "softwareConfig"), "imageVersion")
+  # Dataproc GCE images 2.2+ default to internal-IP-only when omitted.
+  if gce_cfg.get("internalIpOnly") is None and _image_version_is_2_2_or_newer(
+      image_ver
+  ):
+    gce_cfg["internalIpOnly"] = True
+  if gce_cfg:
+    cfg["gceClusterConfig"] = gce_cfg
+
+  return {
+      "clusterName": _str_field(selected, "clusterName", cluster_name),
+      "config": cfg,
+      "_cluster_source": "create_cluster_audit_log",
+  }
+
+
 def _fetch_workload(
     project: str,
     region: str,
@@ -397,6 +644,7 @@ def _fetch_workload(
     cluster_name = _str_field(_dict_field(job_dict, "placement"), "clusterName")
     cluster_dict = None
     if cluster_name:
+      describe_warnings: List[str] = []
       raw_cluster = _run_gcloud_json(
           runner,
           [
@@ -407,12 +655,32 @@ def _fetch_workload(
               f"--project={project}",
               f"--region={region}",
           ],
-          warnings,
+          describe_warnings,
           f"clusters describe '{cluster_name}'",
           fatal=False,
       )
       if raw_cluster is not None:
         cluster_dict = _as_dict(raw_cluster)
+      else:
+        not_found = any(_is_not_found_error(w) for w in describe_warnings)
+        log_warnings: List[str] = []
+        recovered = None
+        if not_found:
+          recovered = _recover_deleted_cluster_from_audit_log(
+              project, region, cluster_name, job_dict, runner, log_warnings
+          )
+        if recovered is not None:
+          cluster_dict = recovered
+          warnings.append(
+              f"clusters describe '{cluster_name}' returned NOT_FOUND;"
+              " recovered creation-time config from Cloud Audit Logs"
+              " (CreateCluster). Subsequent UpdateCluster changes and"
+              " server-side defaults not present in the create request may not"
+              " be reflected."
+          )
+        else:
+          warnings.extend(describe_warnings)
+          warnings.extend(log_warnings)
     return job_dict, cluster_dict
 
   raise InspectorError(f"Unsupported workload kind: {workload_kind}")
@@ -441,7 +709,7 @@ def _extract_common_header(
     runtime_version = _str_field(
         _dict_field(workload, "runtimeConfig"), "version"
     )
-  return {
+  header: Dict[str, Any] = {
       "workload_type": workload_kind,
       "workload_id": workload_id,
       "project": project,
@@ -451,6 +719,10 @@ def _extract_common_header(
       "state_message": state_message,
       "runtime_version": runtime_version,
   }
+  cluster_source = _str_field(cluster, "_cluster_source")
+  if cluster_source:
+    header["cluster_source"] = cluster_source
+  return header
 
 
 def _normalize_prop_key(raw_key: Any) -> str:
@@ -865,8 +1137,8 @@ def _inspect_vpc_network(
     host_project: str,
     runner: CommandRunner,
     warnings: List[str],
-) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-  """Returns (peerings, policy enforcement order or None when unreadable)."""
+) -> Tuple[List[Dict[str, Any]], Optional[str], str]:
+  """Returns (peerings, policy enforcement order or None, routing mode)."""
   raw_net = _run_gcloud_json(
       runner,
       [
@@ -900,7 +1172,10 @@ def _inspect_vpc_network(
       if isinstance(raw_net, dict) and raw_net
       else None
   )
-  return peerings, enforcement_order
+  routing_mode = _str_field(
+      _dict_field(raw_net, "routingConfig"), "routingMode"
+  )
+  return peerings, enforcement_order, routing_mode
 
 
 def _inspect_firewall_policies(
@@ -1641,6 +1916,502 @@ def _firewall_verdict(
   }
 
 
+def _last_segment(uri: str) -> str:
+  return uri.rstrip("/").split("/")[-1] if uri else ""
+
+
+def _subnet_ranges(subnet: Dict[str, Any]) -> List[Tuple[str, str]]:
+  """Returns (label, CIDR) of a subnet's primary, secondary, and IPv6 ranges."""
+  ranges = [("primary", _str_field(subnet, "ipCidrRange"))]
+  for secondary in _list_field(subnet, "secondaryIpRanges"):
+    if isinstance(secondary, dict):
+      ranges.append((
+          _str_field(secondary, "rangeName", "secondary"),
+          _str_field(secondary, "ipCidrRange"),
+      ))
+  for key in ("ipv6CidrRange", "internalIpv6Prefix", "externalIpv6Prefix"):
+    ranges.append(("ipv6", _str_field(subnet, key)))
+  seen: Set[str] = set()
+  unique: List[Tuple[str, str]] = []
+  for label, cidr in ranges:
+    if cidr and cidr not in seen:
+      seen.add(cidr)
+      unique.append((label, cidr))
+  return unique
+
+
+def _route_next_hop(route: Dict[str, Any]) -> Tuple[str, str]:
+  """Returns (source, next-hop description) of a `routes list` entry."""
+  gateway = _last_segment(_str_field(route, "nextHopGateway"))
+  if gateway == _DEFAULT_INTERNET_GATEWAY:
+    return "internet_gateway", "default internet gateway"
+  if gateway:
+    return "static", f"gateway `{gateway}`"
+  peering = _str_field(route, "nextHopPeering")
+  if peering:
+    return "peering", f"peering `{peering}`"
+  for field, label in _STATIC_NEXT_HOP_FIELDS:
+    value = _str_field(route, field)
+    if value:
+      return "static", f"{label} `{_last_segment(value)}`"
+  if _str_field(route, "nextHopNetwork"):
+    return "subnet", "subnet route"
+  return "static", "unknown next hop"
+
+
+def _route_verdict(
+    target_ip: str,
+    host_project: str,
+    network_name: str,
+    region: str,
+    network_tags: List[Any],
+    internal_ip_only: bool,
+    cloud_nats: List[Dict[str, Any]],
+    peerings: List[Dict[str, Any]],
+    routing_mode: str,
+    regional_routers: Optional[List[Any]],
+    runner: CommandRunner,
+    warnings: List[str],
+) -> Dict[str, Any]:
+  """Finds the route that carries egress traffic from the workload to an IP.
+
+  Considers every subnet range of the workload network, its static and system
+  routes (honoring network tags), routes imported over ACTIVE peerings, dynamic
+  routes of Cloud Routers with BGP peers, and global Private Service Connect
+  endpoint addresses, and picks the most specific applicable route: subnet
+  routes first, then the longest prefix, the lowest priority number, and the
+  route source.
+
+  Args:
+    target_ip: Destination address.
+    host_project: Project that owns the workload network.
+    network_name: Workload VPC network.
+    region: Workload region (peering and dynamic routes are regional).
+    network_tags: Network tags on the workload VMs.
+    internal_ip_only: Whether the workload VMs lack external IP addresses.
+    cloud_nats: Cloud NAT gateways of the network in the workload region.
+    peerings: Peerings of the workload network.
+    routing_mode: Dynamic routing mode of the network (`REGIONAL`, `GLOBAL`).
+    regional_routers: Cloud Routers in the workload region, or None when they
+      could not be listed.
+    runner: gcloud command runner.
+    warnings: Partial-visibility warnings to append to.
+
+  Returns:
+    The verdict (`ROUTED`, `NO_ROUTE`, or `INDETERMINATE`), the chosen route,
+    the subnets in the host project that contain the address, what was checked,
+    the route sources that could not be read, and notes.
+  """
+  ip = ipaddress.ip_address(target_ip)
+  candidates: List[Dict[str, Any]] = []
+  owners: List[Dict[str, Any]] = []
+  unevaluated: List[str] = []
+  notes: List[str] = []
+  checked = {
+      "subnet_ranges": 0,
+      "static_routes": 0,
+      "active_peerings": 0,
+      "peering_routes": 0,
+      "dynamic_routes": 0,
+  }
+
+  def consider(
+      source: str,
+      name: str,
+      cidr: str,
+      priority: int,
+      next_hop: str,
+      applies: bool = True,
+  ) -> bool:
+    """Records a route that covers the address; returns whether it does."""
+    try:
+      net = ipaddress.ip_network(str(cidr).strip(), strict=False)
+    except ValueError:
+      return False
+    if ip not in net:
+      return False
+    candidates.append({
+        "source": source,
+        "name": name,
+        "dest_range": str(net),
+        "num_addresses": net.num_addresses,
+        "priority": priority,
+        "next_hop": next_hop,
+        "applies": applies,
+    })
+    return True
+
+  def on_network(uri: str) -> bool:
+    return _parse_network_uri(uri, host_project)[1] == network_name
+
+  # Subnet routes of the workload network, and the owner of the address.
+  raw_subnets = _run_gcloud_json(
+      runner,
+      ["compute", "networks", "subnets", "list", f"--project={host_project}"],
+      warnings,
+      f"compute networks subnets list '{host_project}'",
+  )
+  if isinstance(raw_subnets, list):
+    for subnet in raw_subnets:
+      if not isinstance(subnet, dict):
+        continue
+      sub_project, sub_network = _parse_network_uri(
+          _str_field(subnet, "network"), host_project
+      )
+      sub_name = _str_field(subnet, "name")
+      sub_region = _last_segment(_str_field(subnet, "region"))
+      for label, cidr in _subnet_ranges(subnet):
+        if sub_network == network_name:
+          checked["subnet_ranges"] += 1
+          consider(
+              "subnet",
+              sub_name,
+              cidr,
+              0,
+              f"subnet `{sub_name}` ({sub_region or 'unknown region'})",
+          )
+        try:
+          net = ipaddress.ip_network(cidr, strict=False)
+        except ValueError:
+          continue
+        if ip in net:
+          owners.append({
+              "project": sub_project,
+              "network": sub_network,
+              "subnet": sub_name,
+              "region": sub_region,
+              "range": str(net),
+              "range_name": label,
+              "is_workload_network": sub_network == network_name,
+          })
+  else:
+    unevaluated.append("the subnets of the host project could not be listed")
+
+  # Static and system routes (default internet route, custom static routes).
+  raw_routes = _run_gcloud_json(
+      runner,
+      ["compute", "routes", "list", f"--project={host_project}"],
+      warnings,
+      f"compute routes list '{host_project}'",
+  )
+  if isinstance(raw_routes, list):
+    for route in raw_routes:
+      if not isinstance(route, dict) or not on_network(
+          _str_field(route, "network")
+      ):
+        continue
+      source, next_hop = _route_next_hop(route)
+      if source == "subnet":
+        continue  # Covered by the subnet list.
+      checked["static_routes"] += 1
+      tags = _list_field(route, "tags")
+      applies = not tags or bool(set(tags).intersection(network_tags))
+      route_name = _str_field(route, "name")
+      covers = consider(
+          source,
+          route_name,
+          _str_field(route, "destRange"),
+          _rule_priority(route, 1000),
+          next_hop,
+          applies,
+      )
+      if covers:
+        if not applies:
+          notes.append(
+              f"Route `{route_name}` covers the address but applies only to"
+              f" network tags {tags}, which the workload VMs do not carry."
+          )
+        route_warnings = [
+            _str_field(w, "code")
+            for w in _list_field(route, "warnings")
+            if isinstance(w, dict)
+        ]
+        if route_warnings:
+          notes.append(
+              f"Route `{route_name}` reports warnings: {route_warnings}."
+          )
+  else:
+    unevaluated.append("the routes of the host project could not be listed")
+
+  # Routes imported over ACTIVE peerings (subnet, static, and dynamic).
+  for peer in peerings:
+    peer_label = (
+        f"`{peer.get('name')}` to"
+        f" `{peer.get('peer_project')}/{peer.get('peer_network')}`"
+    )
+    if peer.get("state") != "ACTIVE":
+      notes.append(
+          f"Peering {peer_label} is {peer.get('state') or 'not active'}, so"
+          " it exchanges no routes."
+      )
+      continue
+    checked["active_peerings"] += 1
+    imported = _run_gcloud_json(
+        runner,
+        [
+            "compute",
+            "networks",
+            "peerings",
+            "list-routes",
+            str(peer.get("name")),
+            f"--network={network_name}",
+            f"--region={region}",
+            "--direction=INCOMING",
+            f"--project={host_project}",
+        ],
+        warnings,
+        f"compute networks peerings list-routes '{peer.get('name')}'",
+    )
+    if not isinstance(imported, list):
+      unevaluated.append(
+          f"the routes imported over peering {peer_label} could not be listed"
+      )
+      continue
+    for route in imported:
+      if not isinstance(route, dict) or route.get("imported") is False:
+        continue
+      checked["peering_routes"] += 1
+      consider(
+          "peering",
+          str(peer.get("name")),
+          _str_field(route, "destRange"),
+          _rule_priority(route, 0),
+          f"peering {peer_label}",
+      )
+
+  # Dynamic routes learned by Cloud Routers with BGP sessions.
+  routers: List[Any] = []
+  if routing_mode.upper() == "GLOBAL":
+    all_routers = _run_gcloud_json(
+        runner,
+        ["compute", "routers", "list", f"--project={host_project}"],
+        warnings,
+        f"compute routers list '{host_project}'",
+    )
+    if isinstance(all_routers, list):
+      routers = all_routers
+    else:
+      unevaluated.append(
+          "the Cloud Routers of the host project could not be listed (the"
+          " network uses global dynamic routing)"
+      )
+  elif regional_routers is not None:
+    routers = regional_routers
+  else:
+    unevaluated.append(
+        f"the Cloud Routers in {region} could not be listed, so dynamic routes"
+        " are unknown"
+    )
+  for router in routers:
+    if not isinstance(router, dict) or not on_network(
+        _str_field(router, "network")
+    ):
+      continue
+    if not _list_field(router, "bgpPeers"):
+      continue  # Without BGP sessions a router learns no dynamic routes.
+    router_name = _str_field(router, "name")
+    router_region = _last_segment(_str_field(router, "region")) or region
+    status = _run_gcloud_json(
+        runner,
+        [
+            "compute",
+            "routers",
+            "get-status",
+            router_name,
+            f"--region={router_region}",
+            f"--project={host_project}",
+        ],
+        warnings,
+        f"compute routers get-status '{router_name}'",
+    )
+    if not isinstance(status, dict):
+      unevaluated.append(
+          f"the dynamic routes of Cloud Router `{router_name}` could not be"
+          " read"
+      )
+      continue
+    for route in _list_field(_dict_field(status, "result"), "bestRoutes"):
+      if not isinstance(route, dict):
+        continue
+      checked["dynamic_routes"] += 1
+      consider(
+          "dynamic",
+          router_name,
+          _str_field(route, "destRange"),
+          _rule_priority(route, 0),
+          f"Cloud Router `{router_name}` (next hop"
+          f" `{_str_field(route, 'nextHopIp', 'unknown')}`)",
+      )
+
+  # A global internal address can be a Private Service Connect endpoint for
+  # Google APIs, which no subnet contains.
+  if not ip.is_global and not any(
+      c["applies"] and c["source"] != "internet_gateway" for c in candidates
+  ):
+    raw_addresses = _run_gcloud_json(
+        runner,
+        [
+            "compute",
+            "addresses",
+            "list",
+            "--global",
+            f"--project={host_project}",
+        ],
+        warnings,
+        f"compute addresses list --global '{host_project}'",
+    )
+    if isinstance(raw_addresses, list):
+      for address in raw_addresses:
+        if (
+            isinstance(address, dict)
+            and _str_field(address, "purpose") == "PRIVATE_SERVICE_CONNECT"
+            and _str_field(address, "address") == str(ip)
+            and on_network(_str_field(address, "network"))
+        ):
+          name = _str_field(address, "name")
+          consider(
+              "psc_endpoint",
+              name,
+              f"{ip}/{ip.max_prefixlen}",
+              0,
+              f"Private Service Connect endpoint `{name}`",
+          )
+    else:
+      unevaluated.append(
+          "the global Private Service Connect addresses could not be listed"
+      )
+
+  applicable = [c for c in candidates if c["applies"]]
+  best = (
+      min(
+          applicable,
+          key=lambda c: (
+              c["source"] != "subnet",
+              c["num_addresses"],
+              c["priority"],
+              _ROUTE_SOURCE_RANK.get(c["source"], len(_ROUTE_SOURCE_RANK)),
+          ),
+      )
+      if applicable
+      else None
+  )
+  internet_egress: Optional[str] = None
+  if best is None:
+    verdict = _ROUTE_INDETERMINATE if unevaluated else _ROUTE_NO_ROUTE
+    if verdict == _ROUTE_NO_ROUTE:
+      notes.append(
+          "No route of the workload network covers this address, not even a"
+          " default internet route."
+      )
+  elif best["source"] == "internet_gateway":
+    if ip.is_global:
+      verdict = _ROUTE_ROUTED
+      nat_covers = any(n.get("covers_workload_subnet") for n in cloud_nats)
+      if not internal_ip_only:
+        internet_egress = "EXTERNAL_IP"
+      elif nat_covers:
+        internet_egress = "CLOUD_NAT"
+      else:
+        internet_egress = "NONE"
+        notes.append(
+            "The workload VMs have internal IP addresses only and no Cloud NAT"
+            " gateway covers the subnet, so packets to this public address"
+            " cannot leave the network. Private Google Access covers only"
+            " Google APIs."
+        )
+    else:
+      verdict = _ROUTE_INDETERMINATE if unevaluated else _ROUTE_NO_ROUTE
+      notes.append(
+          "Only the default internet route covers this address, and the"
+          " default internet gateway does not carry traffic to private or"
+          " other non-public addresses."
+      )
+  else:
+    verdict = _ROUTE_ROUTED
+    if unevaluated:
+      notes.append(
+          "Some route data could not be read, so a more specific route might"
+          " take precedence."
+      )
+
+  active_peers = {
+      (p.get("peer_project"), p.get("peer_network"))
+      for p in peerings
+      if p.get("state") == "ACTIVE"
+  }
+  for owner in owners:
+    owner["peered_with_workload_network"] = (
+        None
+        if owner["is_workload_network"]
+        else (owner["project"], owner["network"]) in active_peers
+    )
+    if verdict != _ROUTE_ROUTED and owner["peered_with_workload_network"] is (
+        False
+    ):
+      notes.append(
+          f"`{ip}` is in subnet `{owner['subnet']}` (`{owner['range']}`) of"
+          f" network `{owner['project']}/{owner['network']}`, which has no"
+          f" ACTIVE peering with `{network_name}`. Traffic to it needs VPC"
+          " Network Peering, Cloud VPN, or Cloud Interconnect between the"
+          " networks."
+      )
+  if not ip.is_global:
+    notes.append(
+        "The destination network's ingress firewall rules are not evaluated."
+    )
+
+  return {
+      "target_ip": str(ip),
+      "verdict": verdict,
+      "route": (
+          None
+          if best is None
+          else {
+              key: best[key]
+              for key in (
+                  "source",
+                  "name",
+                  "dest_range",
+                  "priority",
+                  "next_hop",
+              )
+          }
+      ),
+      "internet_egress": internet_egress,
+      "destination_owner": owners,
+      "checked": checked,
+      "unevaluated": unevaluated,
+      "notes": notes,
+  }
+
+
+def _connection_summary(
+    firewall_verdict: Dict[str, Any], route_verdict: Dict[str, Any]
+) -> Dict[str, Any]:
+  """Lists which parts of the workload-side path block one connection."""
+  blocking: List[str] = []
+  if route_verdict["verdict"] == _ROUTE_NO_ROUTE:
+    blocking.append("route")
+  if route_verdict["internet_egress"] == "NONE":
+    blocking.append("internet egress (no Cloud NAT)")
+  if firewall_verdict["verdict"] == _VERDICT_DENIED:
+    blocking.append("firewall")
+  indeterminate = [
+      name
+      for name, value in (
+          ("route", route_verdict["verdict"]),
+          ("firewall", firewall_verdict["verdict"]),
+      )
+      if value == _VERDICT_INDETERMINATE
+  ]
+  return {
+      "route_verdict": route_verdict["verdict"],
+      "firewall_verdict": firewall_verdict["verdict"],
+      "blocking": blocking,
+      "indeterminate": indeterminate,
+  }
+
+
 def inspect_network(
     project: str,
     region: str,
@@ -1652,7 +2423,7 @@ def inspect_network(
     target_ip: Optional[str] = None,
     target_direction: str = "egress",
 ) -> Dict[str, Any]:
-  """Collects subnet, NAT, peering, firewall, and private DNS facts.
+  """Collects subnet, NAT, peering, firewall, route, and private DNS facts.
 
   Args:
     project: Workload project.
@@ -1664,7 +2435,7 @@ def inspect_network(
       to compute a first-match firewall verdict for.
     target_protocol: `tcp` or `udp`.
     target_ip: Optional remote address of the connection (destination for
-      egress, source for ingress).
+      egress, source for ingress). For egress it also yields a route verdict.
     target_direction: `egress` (from the workload) or `ingress` (to it).
 
   Returns:
@@ -1733,6 +2504,9 @@ def inspect_network(
   cloud_nats: List[Dict[str, Any]] = []
   vpc_peerings: List[Dict[str, Any]] = []
   enforcement_order: Optional[str] = None
+  routing_mode = ""
+  # Cloud Routers of the workload region (None while unreadable).
+  regional_routers: Optional[List[Any]] = None
   firewall_rules: List[Dict[str, Any]] = []
   firewall_policies: List[Dict[str, Any]] = []
   # Unfiltered inputs of the firewall verdict (None while unreadable).
@@ -1790,6 +2564,7 @@ def inspect_network(
         f"compute routers list ({subnet_region})",
     )
     if isinstance(routers, list):
+      regional_routers = routers
       for router in routers:
         r_net = _str_field(router, "network")
         _, r_net_name = _parse_network_uri(r_net, host_project)
@@ -1846,7 +2621,7 @@ def inspect_network(
                 "covers_workload_subnet": covers_subnet,
             })
 
-    vpc_peerings, enforcement_order = _inspect_vpc_network(
+    vpc_peerings, enforcement_order, routing_mode = _inspect_vpc_network(
         network_name, host_project, runner, warnings
     )
 
@@ -1973,6 +2748,40 @@ def inspect_network(
           "The cluster could not be read, so its network is unknown."
       )
 
+  route_verdict: Optional[Dict[str, Any]] = None
+  connection_summary: Optional[Dict[str, Any]] = None
+  if target_ip and target_direction.lower() == "egress":
+    if can_inspect_vpc:
+      route_verdict = _route_verdict(
+          target_ip,
+          host_project,
+          network_name,
+          subnet_region,
+          network_tags,
+          internal_ip_only,
+          cloud_nats,
+          vpc_peerings,
+          routing_mode,
+          regional_routers,
+          runner,
+          warnings,
+      )
+    else:
+      route_verdict = {
+          "target_ip": target_ip,
+          "verdict": _ROUTE_INDETERMINATE,
+          "route": None,
+          "internet_egress": None,
+          "destination_owner": [],
+          "checked": {},
+          "unevaluated": ["the workload network"],
+          "notes": [
+              "The cluster could not be read, so its network is unknown."
+          ],
+      }
+    if firewall_verdict is not None:
+      connection_summary = _connection_summary(firewall_verdict, route_verdict)
+
   return {
       **header,
       "action": "network",
@@ -1994,6 +2803,8 @@ def inspect_network(
       "firewall_rules": firewall_rules,
       "firewall_policies": firewall_policies,
       "firewall_verdict": firewall_verdict,
+      "route_verdict": route_verdict,
+      "connection_summary": connection_summary,
       "private_dns_zones": private_dns_zones,
       "warnings": warnings,
   }
@@ -2254,6 +3065,78 @@ def _format_firewall_verdict(verdict: Dict[str, Any]) -> List[str]:
   return lines
 
 
+def _format_route_verdict(verdict: Dict[str, Any]) -> List[str]:
+  """Formats the route verdict for one egress destination as Markdown."""
+  lines = [
+      f"## Route Verdict (`EGRESS` to `{verdict['target_ip']}`)",
+      f"- verdict: `{verdict['verdict']}`",
+  ]
+  route = verdict["route"]
+  if route:
+    lines.append(
+        f"- route: `{route['name']}` dest=`{route['dest_range']}`"
+        f" priority=`{route['priority']}` via {route['next_hop']}"
+    )
+  else:
+    lines.append("- route: none")
+  if verdict["internet_egress"]:
+    lines.append(f"- internet_egress: `{verdict['internet_egress']}`")
+  for owner in verdict["destination_owner"]:
+    peered = owner["peered_with_workload_network"]
+    relation = (
+        "the workload network"
+        if owner["is_workload_network"]
+        else f"peered with the workload network: `{peered}`"
+    )
+    lines.append(
+        f"- destination_owner: subnet `{owner['subnet']}`"
+        f" (`{owner['range']}`, {owner['region'] or 'unknown region'}) of"
+        f" network `{owner['project']}/{owner['network']}` ({relation})"
+    )
+  checked = verdict["checked"]
+  if checked:
+    lines.append(
+        f"- checked: {checked['subnet_ranges']} subnet ranges,"
+        f" {checked['static_routes']} static or system routes,"
+        f" {checked['active_peerings']} ACTIVE peerings"
+        f" ({checked['peering_routes']} imported routes),"
+        f" {checked['dynamic_routes']} dynamic routes"
+    )
+  for item in verdict["unevaluated"]:
+    lines.append(f"- not evaluated: {item}")
+  for note in verdict["notes"]:
+    lines.append(f"- note: {note}")
+  return lines
+
+
+def _format_connection_summary(summary: Dict[str, Any]) -> List[str]:
+  """Formats which workload-side parts block one connection as Markdown."""
+  lines = [
+      "## Connection Summary",
+      f"- route: `{summary['route_verdict']}`; firewall:"
+      f" `{summary['firewall_verdict']}`",
+  ]
+  if summary["blocking"]:
+    lines.append(
+        f"- blocked by: {', '.join(summary['blocking'])}. The connection needs"
+        " a route, an allowing firewall verdict, and, for public addresses"
+        " from internal-IP-only VMs, Cloud NAT; a fix must address every"
+        " blocking part."
+    )
+  elif summary["indeterminate"]:
+    lines.append(
+        f"- undecided: {', '.join(summary['indeterminate'])} (see the"
+        " verdicts above)."
+    )
+  else:
+    lines.append(
+        "- no blocking route or firewall rule on the workload side. Check DNS,"
+        " the destination's ingress firewall rules, and whether anything"
+        " listens on the port."
+    )
+  return lines
+
+
 def format_markdown(report: Dict[str, Any]) -> str:
   """Renders an inspection dictionary into concise key-value Markdown."""
   lines: List[str] = [
@@ -2268,6 +3151,8 @@ def format_markdown(report: Dict[str, Any]) -> str:
   ]
   if report.get("cluster_name"):
     lines.append(f"- cluster_name: `{report['cluster_name']}`")
+  if report.get("cluster_source"):
+    lines.append(f"- cluster_source: `{report['cluster_source']}`")
   state_disp = _str_field(report, "state", "UNKNOWN")
   ver_disp = _str_field(report, "runtime_version", "default")
   lines.extend([
@@ -2376,11 +3261,25 @@ def format_markdown(report: Dict[str, Any]) -> str:
               f"- usable_hosts_estimate: `{sub['usable_hosts_estimate']}`"
               " (total capacity, not free IPs)"
           ),
-          (
-              "- private_ip_google_access:"
-              f" `{sub['private_ip_google_access']}`"
-          ),
+          f"- private_ip_google_access: `{sub['private_ip_google_access']}`",
       ])
+      if report.get("workload_type") in ("batch", "session"):
+        host = report.get("effective_host_project")
+        if host and host != report.get("project"):
+          lines.append(
+              "- note: Dataproc doesn't change Private Google Access on a"
+              " Shared VPC subnet in another project. If it is `False`, the"
+              " workload fails at startup until a network administrator of"
+              f" `{host}` turns it on. It reaches only Google APIs."
+          )
+        else:
+          lines.append(
+              "- note: Dataproc turns Private Google Access on when a workload"
+              " starts on a subnet in its own project, unless the Dataproc"
+              " Service Agent lacks permission to change the subnet. So"
+              " `False` on a subnet of this project doesn't block a new batch"
+              " or session there. It reaches only Google APIs."
+          )
     lines.append("")
     lines.append("## Cloud NAT Gateways")
     if report["cloud_nats"]:
@@ -2470,6 +3369,20 @@ def format_markdown(report: Dict[str, Any]) -> str:
     if report.get("firewall_verdict"):
       lines.append("")
       lines.extend(_format_firewall_verdict(report["firewall_verdict"]))
+      if (
+          report["firewall_verdict"].get("direction") == "EGRESS"
+          and not report["firewall_verdict"].get("remote_ip")
+      ):
+        lines.append(
+            "- note: Pass `--target_ip=<IP>` with the address from the logs to"
+            " also check which route carries the traffic."
+        )
+    if report.get("route_verdict"):
+      lines.append("")
+      lines.extend(_format_route_verdict(report["route_verdict"]))
+    if report.get("connection_summary"):
+      lines.append("")
+      lines.extend(_format_connection_summary(report["connection_summary"]))
     lines.append("")
     lines.append("## Private Cloud DNS Zones")
     if report["private_dns_zones"]:
@@ -2551,13 +3464,29 @@ def build_parser() -> argparse.ArgumentParser:
           " Spark/Scala classpath metadata for a Dataproc Serverless batch,"
           " interactive session, or cluster job. Read-only. For a failed"
           " connection, add --target_port (and --target_ip) to"
-          " --action=network for a first-match firewall verdict."
+          " --action=network for a first-match firewall verdict and a route"
+          " verdict."
       )
   )
   target = parser.add_mutually_exclusive_group(required=True)
-  target.add_argument("--batch_id", help="Dataproc Serverless batch ID")
-  target.add_argument("--session_id", help="Dataproc interactive session ID")
-  target.add_argument("--job_id", help="Dataproc cluster job ID")
+  target.add_argument(
+      "--batch_id",
+      "--batch-id",
+      dest="batch_id",
+      help="Dataproc Serverless batch ID",
+  )
+  target.add_argument(
+      "--session_id",
+      "--session-id",
+      dest="session_id",
+      help="Dataproc interactive session ID",
+  )
+  target.add_argument(
+      "--job_id",
+      "--job-id",
+      dest="job_id",
+      help="Dataproc cluster job ID",
+  )
 
   parser.add_argument(
       "--project", help="GCP project ID (default: active gcloud project)"
@@ -2577,6 +3506,8 @@ def build_parser() -> argparse.ArgumentParser:
   )
   parser.add_argument(
       "--secret_id",
+      "--secret-id",
+      dest="secret_id",
       help=(
           "Optional Secret Manager secret ID or resource path to inspect"
           " version states and IAM bindings (--action=identity)"
@@ -2584,6 +3515,8 @@ def build_parser() -> argparse.ArgumentParser:
   )
   parser.add_argument(
       "--target_port",
+      "--target-port",
+      dest="target_port",
       type=int,
       help=(
           "Port of a failed connection (e.g. 5432, 3306, 443) for"
@@ -2595,20 +3528,28 @@ def build_parser() -> argparse.ArgumentParser:
   )
   parser.add_argument(
       "--target_protocol",
+      "--target-protocol",
+      dest="target_protocol",
       choices=["tcp", "udp"],
       default="tcp",
       help="Protocol for --target_port (default: %(default)s)",
   )
   parser.add_argument(
       "--target_ip",
+      "--target-ip",
+      dest="target_ip",
       help=(
-          "Optional remote IP address for the firewall verdict: the"
-          " destination for egress, the source for ingress. Without it,"
-          " rules that match only some remote addresses are indeterminate"
+          "Optional remote IP address of the connection: the destination for"
+          " egress, the source for ingress. For egress it also gives a route"
+          " verdict (which subnet, peering, static, or dynamic route carries"
+          " the traffic, or NO_ROUTE). Without it, firewall rules that match"
+          " only some remote addresses are indeterminate"
       ),
   )
   parser.add_argument(
       "--target_direction",
+      "--target-direction",
+      dest="target_direction",
       choices=["egress", "ingress"],
       default="egress",
       help=(

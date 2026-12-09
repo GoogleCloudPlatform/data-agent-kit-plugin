@@ -3,7 +3,7 @@
 This reference guide provides root-cause mapping and remediation strategies for
 performance degradation caused by reservation, commitment, or assignment
 changes. Each section connects the observed symptom to potential root causes and
-points to the corresponding audit query in `bigquery-observability`.
+points to the corresponding audit query in `@skill:bigquery-observability`.
 
 ## Table of Contents
 
@@ -38,7 +38,7 @@ points to the corresponding audit query in `bigquery-observability`.
     -   **Key Fields**: `change_timestamp`, `action`, `reservation_name`,
         `slot_capacity` (new baseline slots), `autoscale.max_slots` (new
         autoscale cap), `user_email`.
--   **Diagnostic Procedure & Telemetry**: See the `bigquery-observability` skill
+-   **Diagnostic Procedure & Telemetry**: See the `@skill:bigquery-observability` skill
     (`references/capacity_and_configuration_queries.md`, section "Auditing
     Reservation & Assignment Configuration Changes", querying
     `RESERVATION_CHANGES_BY_PROJECT`) to audit modification timestamps, new slot
@@ -61,7 +61,7 @@ points to the corresponding audit query in `bigquery-observability`.
     -   **Key Fields**: `change_timestamp`, `action`, `slot_count`,
         `commitment_plan` (e.g., `ANNUAL`, `THREE_YEAR`), `renewal_plan`,
         `user_email`.
--   **Diagnostic Procedure & Telemetry**: See the `bigquery-observability` skill
+-   **Diagnostic Procedure & Telemetry**: See the `@skill:bigquery-observability` skill
     (`references/capacity_and_configuration_queries.md`, section "Auditing
     Reservation & Assignment Configuration Changes", querying
     `CAPACITY_COMMITMENT_CHANGES_BY_PROJECT`) or inspect active commitments via
@@ -80,7 +80,7 @@ points to the corresponding audit query in `bigquery-observability`.
         `change_timestamp >= TIMESTAMP_SUB(...)`.
     -   **Key Fields**: `change_timestamp`, `action`, `assignee_id`, `job_type`,
         `reservation_name`, `user_email`.
--   **Diagnostic Procedure & Telemetry**: See the `bigquery-observability` skill
+-   **Diagnostic Procedure & Telemetry**: See the `@skill:bigquery-observability` skill
     (`references/capacity_and_configuration_queries.md`, section "Auditing
     Reservation & Assignment Configuration Changes", querying
     `ASSIGNMENT_CHANGES_BY_PROJECT` filtered by `assignee_id`).
@@ -100,7 +100,7 @@ points to the corresponding audit query in `bigquery-observability`.
         cap), `autoscale.current_slots`, `autoscale.max_slots`,
         `per_second_details`, `scaling_mode` (`ALL_SLOTS`, `AUTOSCALE_ONLY`),
         `is_creation_region` (primary vs failover).
--   **Diagnostic Procedure & Telemetry**: See the `bigquery-observability` skill
+-   **Diagnostic Procedure & Telemetry**: See the `@skill:bigquery-observability` skill
     (`references/capacity_and_configuration_queries.md`, section "Reservation
     Slot Capacity & Autoscaling Saturation Timeline (1-Second Resolution)").
 

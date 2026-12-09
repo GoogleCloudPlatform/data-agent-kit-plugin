@@ -46,8 +46,8 @@ A Scala/Java job runs compiled code: the `mainJarFileUri` of its `sparkJob`
     -   Java version:
         `javap -v -cp <JAR> <fully.qualified.ClassName> | grep major` prints the
         class-file version, which is the Java version plus 44 (52 is Java 8, 65
-        is Java 21). Classes compiled for a newer Java than the target's fail
-        with `UnsupportedClassVersionError`.
+        is Java 21, 69 is Java 25). Classes compiled for a newer Java than the
+        target's fail with `UnsupportedClassVersionError`.
     -   Scala version, if the jar has no Maven metadata: the Scala library
         classes that its bytecode references (`javap -c -p` on a few classes)
         identify it. Bytecode compiled for Scala 2.13 references
@@ -116,10 +116,10 @@ as planned changes; apply them to the working copy in Step 1.6, after checkpoint
         not list them, and `show Compile/dependencyClasspath` shows their
         resolved versions; both work without extra plugins. `dependencyTree`
         (sbt 1.4+, when `addDependencyTreePlugin` is enabled in
-        `project/plugins.sbt` in the `build_<app_id>_temp/` copy; sbt `< 1.4`
-        needs `sbt-dependency-graph`) shows which dependency pulls in each
-        bundled library, but leaves out `provided` dependencies and, by default,
-        `scala-library`.
+        `project/plugins.sbt` in the `build_<app_id>_<run_id>_temp/` copy; sbt
+        `< 1.4` needs `sbt-dependency-graph`) shows which dependency pulls in
+        each bundled library, but leaves out `provided` dependencies and, by
+        default, `scala-library`.
 3.  **Remove outdated system hooks.** Look for initialization actions, custom
     image steps, and deployment scripts that copy jars into Spark's system
     directories, such as `/usr/lib/spark/jars/`, to add the job's dependencies,
@@ -187,15 +187,18 @@ as planned changes; apply them to the working copy in Step 1.6, after checkpoint
     before Spark 3.3):
 
     ```bash
-    curl -fsSL https://raw.githubusercontent.com/apache/spark/v<TARGET_SPARK>/dev/deps/spark-deps-hadoop-3-hive-2.3 -o spark_deps_<app_id>_temp.txt
+    mkdir -p build_<app_id>_<run_id>_temp && curl -fsSL https://raw.githubusercontent.com/apache/spark/v<TARGET_SPARK>/dev/deps/spark-deps-hadoop-3-hive-2.3 -o build_<app_id>_<run_id>_temp/spark_deps.txt
     ```
 
     Each line is `<artifact>/<version>/<classifier>/<jar>`. The list describes
     Apache Spark's default Scala build, so compare artifact names without their
     Scala suffix. Managed Spark's build can differ slightly, and on clusters
-    Hadoop's libraries are on the classpath too: if a cluster of the target
-    version is at hand, its `/usr/lib/spark/jars/` directory and
-    `hadoop classpath --glob` output are authoritative.
+    Hadoop's libraries are on the classpath too: also check the deployment's
+    sub-minor library upgrades page ("Component Versions" in
+    `spark_migration_reference.md`) for Managed Spark Java/JAR library upgrades
+    and breaking-change `Remarks`, and if a cluster of the target version is at
+    hand, its `/usr/lib/spark/jars/` directory and `hadoop classpath --glob`
+    output are authoritative.
 
     Compare the list with the dependency tree (section 3), starting with the
     usual collisions: Jackson (`jackson-module-scala` must match the platform's
@@ -256,13 +259,15 @@ code during the analysis (each failure is a finding), and on the changed code
 after the upgrade (all checks must pass). Take `<TARGET_SPARK>`,
 `<TARGET_SCALA>`, and `<TARGET_JAVA>` from the target's component page.
 
--   Copy the source tree and its build definition to `build_<app_id>_temp/` and
-    run the checks there, so that build output (`target/`, `project/target/`,
-    `build/`) never lands in the user's source directories. After recording the
-    results, copy out the jar that L3 builds from the changed code—outside any
-    Git working copy—under its clean release name (`<jar_name>.jar`) for Step 3
-    delivery (and stage it to GCS as `<jar_name>_<app_id>_temp.jar` only for
-    Step 2 verification, per section 6), then delete `build_<app_id>_temp/`.
+-   Copy the source tree and its build definition to
+    `build_<app_id>_<run_id>_temp/` and run the checks there, so that build
+    output (`target/`, `project/target/`, `build/`) never lands in the user's
+    source directories. After recording the results, copy out the jar that L3
+    builds from the changed code—outside any Git working copy—into an isolated
+    `dist_<app_id>_<run_id>_temp/<jar_name>.jar` directory under its clean
+    release name (`<jar_name>.jar`) for Step 3 delivery (and stage it to GCS as
+    `<jar_name>_<app_id>_<run_id>_temp.jar` only for Step 2 verification, per
+    section 6), then delete only `build_<app_id>_<run_id>_temp/`.
 -   For the baseline run on the original code, point the copy's build definition
     at the target (section 3, step 1: `<TARGET_SPARK>`, `<TARGET_SCALA>`, and
     the Java release `<TARGET_JAVA>`), and change nothing else. Maven builds
@@ -271,12 +276,17 @@ after the upgrade (all checks must pass). Take `<TARGET_SPARK>`,
     project).
 -   Use the project's own build tool: its wrapper (`./mvnw`, `./gradlew`) if it
     has one, otherwise the installed `sbt`, `mvn`, or `gradle`.
--   Pick the JDK through `JAVA_HOME`, preferably one of exactly `<TARGET_JAVA>`.
-    L1–L3 need a JDK of `<TARGET_JAVA>` or newer (an older one can't compile for
-    the target's Java or read the target Spark's bytecode), and L4 needs one
-    that the target's Spark supports (`fetch_migration_notes.py` prints them).
-    The build tool and its plugins must support that JDK: Gradle lists the Java
-    versions that each of its releases supports
+-   Pick the JDK through `JAVA_HOME`, preferably one of exactly `<TARGET_JAVA>`
+    (discover installed JDKs on the host, e.g. `/usr/lib/jvm/temurin-25-jdk*` or
+    `/usr/lib/jvm/java-25-*` on Linux, or `/usr/libexec/java_home -v 25` on
+    macOS, when targeting Java 25 on image/runtime `4.0`, and keep
+    `PATH="$JAVA_HOME/bin:$PATH"`). L1–L3 need a JDK of `<TARGET_JAVA>` or newer
+    (an older one can't compile for the target's Java or read the target Spark's
+    bytecode), and L4 needs one that the target's Spark supports
+    (`fetch_migration_notes.py` prints them; Spark 4.2 supports Java 17/21/25,
+    and Scala 2.13.17 + sbt 1.9+ support JDK 25). The build tool and its plugins
+    must support that JDK: Gradle lists the Java versions that each of its
+    releases supports
     (https://docs.gradle.org/current/userguide/compatibility.html), a plugin
     that is too old fails with errors such as
     `Unsupported class file major version <N>`, and `scala_analysis.md`
@@ -361,11 +371,11 @@ is a finding. Skip tests that need external services, and say so in the report.
 ## 6. Verification and Handover
 
 -   **Verification jar (Step 2):** run the jar that L3 built from the changed
-    code, named `<jar_name>_<app_id>_temp.jar` (SKILL.md rule 6) and staged as
-    "Staged code" in V1 of the verification reference describes. If the job's
-    output paths can't be redirected through its arguments or properties (rule
-    4), build that jar from a temporary copy of the source with redirected
-    paths; the working copy keeps its production paths.
+    code, named `<jar_name>_<app_id>_<run_id>_temp.jar` (SKILL.md rule 6) and
+    staged as "Staged code" in V1 of the verification reference describes. If
+    the job's output paths can't be redirected through its arguments or
+    properties (rule 4), build that jar from a temporary copy of the source with
+    redirected paths; the working copy keeps its production paths.
 -   **Delivery (Step 3):** the final code is the changed source tree and build
     definition, in their original layout, plus the jar built from them if the
     build checks passed. In the report, name the Java and Scala versions that

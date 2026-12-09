@@ -29,7 +29,7 @@ operations, and query plan metrics in BigQuery.
     -   Use the REST API single-job point-lookup via `bq show
         --location={location} --format=prettyjson -j {project_id}:{job_id}` to
         retrieve detailed per-stage execution metrics, timeline events, and
-        performance insights. See the `bigquery-observability` skill
+        performance insights. See the `@skill:bigquery-observability` skill
         (`references/job_performance_queries.md`, section "REST API Single-Job
         Point-Lookup & Stage Bottlenecks") for the CLI command and field
         definitions.
@@ -47,7 +47,7 @@ operations, and query plan metrics in BigQuery.
 For full SQL schema dictionaries, physical units, and column definitions (such
 as `records_read`, `records_written`, `shuffle_output_bytes_spilled`, and
 `slot_ms` across `job_stages` and `INFORMATION_SCHEMA.JOBS`), see the
-`bigquery-observability` skill:
+`@skill:bigquery-observability` skill:
 
 -   `references/schema_compute.md` for raw telemetry metrics and column types.
 -   `references/job_performance_queries.md` for SQL-based stage bottleneck
@@ -64,7 +64,7 @@ as `records_read`, `records_written`, `shuffle_output_bytes_spilled`, and
     -   Unnest `job_stages` and
         `query_info.performance_insights.stage_performance_standalone_insights`
         in `INFORMATION_SCHEMA.JOBS_BY_PROJECT` (see the
-        `bigquery-observability` skill, `references/job_performance_queries.md`,
+        `@skill:bigquery-observability` skill, `references/job_performance_queries.md`,
         section "Stage Row Expansion, Shuffle Spill & Join Insights") or inspect
         `statistics.query.queryPlan` and `statistics.query.performanceInsights`
         via `bq show --location={location} --format=prettyjson -j
@@ -109,7 +109,7 @@ as `records_read`, `records_written`, `shuffle_output_bytes_spilled`, and
         first (leftmost) and the smallest table second (rightmost) so BigQuery
         broadcasts the small table (`JOIN EACH WITH ALL`) instead of shuffling
         both inputs (`JOIN EACH WITH EACH`). For SQL rewrite patterns, refer to
-        the `bigquery-optimization` skill.
+        the `@skill:bigquery-optimization` skill.
 
 ## Execution Graph & UI Grounding Concepts
 

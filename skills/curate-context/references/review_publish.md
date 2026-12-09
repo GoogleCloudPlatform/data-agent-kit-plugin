@@ -11,7 +11,7 @@ confirmation in the next turn.**
 
 ## Local-Only Authoring & Read-Only Export Closing Summary (no remote push)
 
-When the workflow is **local-only** (standalone OKF v0.2 bundle or local
+When the workflow is **local-only** (standalone OKF v0.3 or v0.2 bundle or local
 in-place edits with no remote push requested) or a **read-only export**
 (`kcmd init`, plus `kcmd pull` only if `init` didn't already populate `bundle/`,
 to download a remote context set locally without edits):
@@ -25,6 +25,9 @@ to download a remote context set locally without edits):
         context set).
     -   **Validation / findings status** (Tier-1 structural & SQL compile-check
         status, or any reported defects/conflicts found in a pulled export).
+    -   **Human review to redo** (extra line, only when your edit made a
+        `human:` `verified` entry stale, `SUBSKILL.md` §2): each such page and
+        whose review needs redoing.
     -   **Next step:** confirm that nothing was published to Knowledge Catalog
         and the local `bundle/` is ready for git check-in or further edits.
 
@@ -68,12 +71,12 @@ Present a concise, scannable review summary in **strict plain product language**
 plain terms like *"catalog publish preview"* and *"<engine> compile check"*
 instead of raw CLI commands or flags) containing:
 
-1.  **Validation Status:**
-    -   **Bundle check:** passed or failed, with the entry and link counts you
-        counted and what you checked (structure, links, hierarchy), plus the
-        publish preview's result (0 errors, and which entries it actually
-        checked if it checked only the changed ones).
-    -   Sample queries: compile-check status for each query (naming its engine),
+1.  **Validation Status (keep concise — 1–2 lines):**
+    -   **Bundle & preview check:** passed or failed, with entry/link counts and
+        the publish preview result (0 errors; note if preview checked only
+        changed entries). Avoid repetitive link-count re-checks or verbose
+        self-check narration.
+    -   **Sample queries:** compile-check status per query (naming its engine),
         plus an offer to run a bounded live execution test if the user hasn't
         answered that yet.
 2.  **Change Summary (files under `bundle/`):**
@@ -82,6 +85,9 @@ instead of raw CLI commands or flags) containing:
     -   **Modified entries:** list each modified entry ID and a 1-line summary
         of what changed.
     -   **Deleted entries:** list any deleted entry IDs.
+    -   **Human review to redo:** list every page where your edit made a
+        `human:` `verified` entry stale (`SUBSKILL.md` §2), noting whose prior
+        human verification is now invalidated and needs re-review.
     -   **SQL queries:** list the queries added, changed, or kept in each table
         page's `queries` aspect, with one line each on what it computes.
     -   **Entry links:** list added/modified/deleted links (`type` —
