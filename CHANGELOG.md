@@ -1,5 +1,58 @@
 # Changelog
 
+## [1.4.0](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/compare/1.3.0...1.4.0) (2026-12-09)
+
+
+### Features
+
+* Add data validation pre/post upgrade based on synthetic data ([d91a395](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/d91a3954ad70da986a17da680dd53b443538432a))
+* Add event-log-driven synthetic data generation to Managed Spark upgrades. ([95c5571](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/95c55718a82ca0f01efc9a53aaedc27134439e02))
+* Add Managed Spark 4.0 support to upgrade. ([b3dcbc0](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/b3dcbc029c187e4cfe95f52a4a04e2f4be137a61))
+* Add semantic-ontology skill for OSI+G semantic model discovery ([79164ae](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/79164aefac0d710d2c20ebe605115b2e66a7c18f))
+* **dak-setup:** ignore unknown service names in config.json ([09ea147](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/09ea1478332b5fab57bd54697b1d8c32ec6f1014))
+* **dak-setup:** update both mcp_config.json and mcp.json for agy-cli. ([98e3173](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/98e3173a575fc05ddb2261323249bd1d4c7eba92))
+* **gcp-dataflow:** add pre-launch checklist and failure guide ([1f125bc](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/1f125bc27de5443a34e0d33b552e8546719d85e4))
+* **gcp-dataflow:** add RunInference and GPU pipeline guidance ([e1efefe](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/e1efefe0990848cd8a7fcffd4bbe8a21921f41f8))
+* **gcp-dataflow:** improve skill description ([8f43383](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/8f43383053b4de80302655f85d088aa5c118c9b0))
+* **gcp-managed-spark-upgrades:** Add Spark SQL upgrade support. ([2e1eac8](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/2e1eac8893cbecc3b38a259bc5b1ad370b4fbeac))
+* **gcp-managed-spark-upgrades:** Isolate concurrent upgrade runs using 12-character `<run_id>`. ([2a61b9f](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/2a61b9fc2a90c90c14430698bd124bbc41076136))
+* **gcp-spark-troubleshooting:** add a route verdict and separate later blockers in RCAs ([c38e452](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/c38e452c01160bb168b18487f4017b70f8576632))
+* **gcp-spark-troubleshooting:** add answer checks and triage guidance. ([58f6652](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/58f665202d9aa448bdec7d3bffdf0b5a656eee0d))
+* **gcp-spark-troubleshooting:** add first-match firewall verdict to the env inspector ([ce7562c](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/ce7562c2ae4db389f1e2b2d8c48aec65c8660c58))
+* **gcp-spark-troubleshooting:** add fix checks and audit-log fallback. ([132bd75](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/132bd75504061846c50563cde2a8734bfbadbe4d))
+* **skills:** add bigquery-entity-resolution skill to Data Agent Kit ([e69159a](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/e69159a6f45e494b8c51750f44df01e19fb2e11c))
+* **skills:** add managed-mlflow-cli skill for Managed MLflow REST APIs ([a6e4338](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/a6e4338d0e8abcca67d1dc858dfc8863a948d56c))
+* **skills:** add managed-mlflow-notebook skill for Managed MLflow ([5beacf6](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/5beacf6de28138c79703a8435ba2bf7eeb4689b9))
+* **skills:** add multi-engine execution references (Spanner, Cloud SQL, AlloyDB, Lakehouse) to discover-assets v3 ([ce1ac99](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/ce1ac9951d8f9d315d2c4233c38715276c7ea618))
+* **skills:** check MLflow API enablement first and support creating namespaces/registries ([ebee32e](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/ebee32e688740a21f57d46e8efe7372f6262e612))
+* **skills:** construct Managed MLflow URIs and add flexible notebook templates ([880eeeb](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/880eeeb557a8f5e42d72aa0a3b30aa6cc8b6e919))
+* **skills:** sync BigQuery observability, optimization, and troubleshooting skills from upstream ([60cc7d6](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/60cc7d668ab4dce5d0ede98f212c20d1d6d2c001))
+* **skills:** update curate-context to v7 with OKF v0.3, proposal mode, and delta-only tables ([c456b16](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/c456b16ce1121eb74fd6d1c9610233ceac3f42c0))
+
+
+### Bug Fixes
+
+* add plugin "interface" information for codex ([e1c8e9c](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/e1c8e9c71bfcd515b362ba3ac51813d7467e0f4f))
+* **dak-setup:** install managed-mlflow-notebook as a common skill ([6709828](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/6709828736bdf9e9e2ca85e7410fbf194c688b55))
+* **gcp-pipeline-orchestration:** require real composer_environment ([158f93f](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/158f93f87a88cb7c1830478f97711e638daa3293))
+* **gcp-spark:** clarify S3A and Azure Storage batch config without _jsc ([3448362](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/344836202384ec715051974c7f660caed226ad76))
+* **gcp-spark:** make notebook syntax check work without language_info ([295e020](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/295e020f7ae8b728a80c018d3332f8e19012967b))
+* **gcp-spark:** support Spark SQL query files with a [@datacloud](https://github.com/datacloud).settings header ([bc53700](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/bc537009d0ba20722aef251eece6c81cec9249a7))
+* **github:** fix zizmor findings in skills-validate workflows ([dde0852](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/dde0852a31c2fda43a76d249464fb49c994ce03f))
+* **managed-mlflow-notebook:** handle Private Preview access errors ([bcbe33c](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/bcbe33cb3e428add9c363ba22bddb47a5061b672))
+* **mcp:** remove static User-Agent headers from MCP configs ([32fd7e1](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/32fd7e1c9ff8c9b4d7526a946b85f753e06869f6))
+* **orchestration:** validate URL path segments and pin airflowUri host in airflow_trigger.py ([5f7e6bf](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/5f7e6bff1fe4cacf52ca29ecedfb47fa6052dfb6))
+* **skills:** Clarify gcp-spark session init and notebook-guidance kernel scope ([d4bafc3](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/d4bafc3b0e12597d86973a9a1c102d7b3d435550))
+* **skills:** reject unsafe archive entry paths in spark_code_inspector. ([4b4538a](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/4b4538a56911a32209b6201719ed017c47151bb9))
+* **skill:** Update notebook-guidance skill for Notebook MCP and reactive checks. ([4ac4d4b](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/4ac4d4bf8f0a25f39e6d5ddcbeee899551468921))
+* **spark:** prevent subprocess hang on early close in spark_gcs_log_reader ([1cdaa72](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/1cdaa7274fc6b2d8339e2fb0c77bae844ce6051e))
+* support new Codex hook format in plugin.json ([5662c0f](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/5662c0fecd8572fc1b48e2b82ae6b559c97f70f9))
+
+
+### Miscellaneous Chores
+
+* force release 1.4.0 ([96e35ae](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/96e35ae3f7005a10ca9f68bbbd60da7d0820f3de))
+
 ## [1.3.0](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/compare/1.2.0...1.3.0) (2026-11-11)
 
 
