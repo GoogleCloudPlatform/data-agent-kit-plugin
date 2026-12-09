@@ -2,7 +2,7 @@
 name: bigquery-optimization
 license: Apache-2.0
 metadata:
-  version: v3
+  version: v4
   publisher: google
 description: >-
   Provides workflows to optimize BigQuery environments (capacity planning,
@@ -12,7 +12,7 @@ description: >-
   designing table partitioning/clustering, generating table DDL, migrating
   unpartitioned tables, managing partition expiration, optimizing individual SQL
   queries, including MERGE statements, or evaluating acceleration structures
-  (search indexes, materialized views, BI Engine).
+  (search indexes, materialized views, BigQuery BI Engine).
 
   Do not use for raw usage reporting (use bigquery-observability), query
   execution plan analysis, error troubleshooting, or diagnosing why a specific
@@ -28,10 +28,10 @@ workflow:
 
 -   **Telemetry & Observability Baseline:** For direct raw usage telemetry,
     `INFORMATION_SCHEMA` queries, and baseline metric calculations, consult the
-    `@skill:bigquery-observability` skill. If the `bigquery-observability`
-    companion skill is not available in the active environment, all optimization
-    guidelines, DDL templates, and decision models across this skill and its
-    reference guides are fully self-contained.
+    `@skill:bigquery-observability` skill. If the
+    `@skill:bigquery-observability` companion skill is not available in the
+    active environment, all optimization guidelines, DDL templates, and decision
+    models across this skill and its reference guides are fully self-contained.
 -   **Capacity & Editions Modeling:** Evaluate the cost-efficiency of migrating
     workloads from On-Demand to Editions, as well as rightsizing active Edition
     reservations, baseline commitments, and autoscaling caps.
@@ -69,9 +69,9 @@ workflow:
         materialized view for repeated aggregations or joins over large base
         tables, write the `CREATE MATERIALIZED VIEW` DDL, and tell the user how
         to verify that smart tuning uses it. Read `references/bi_engine.md` to
-        decide when to propose BI Engine vs. Materialized Views for BI dashboard
-        acceleration, diagnose `PARTIAL` or `DISABLED` BI Engine fallback
-        reasons (`bi_engine_statistics`), and combine BI Engine with
+        decide when to propose BigQuery BI Engine vs. Materialized Views for BI
+        dashboard acceleration, diagnose `PARTIAL` or `DISABLED` BI Engine
+        fallback reasons (`bi_engine_statistics`), and combine BI Engine with
         materialized views that pre-join or pre-aggregate the data.
 -   **SQL Optimization:** Optimize individual SQL queries, including `MERGE`
     statements in incremental loads, to reduce slot-time and the amount of data
@@ -95,10 +95,10 @@ workflow:
     3.  *Unspecified Fallback:* Default to `us` / `region-us`, explicitly state
         that `us` was assumed as the default, and instruct the user to
         substitute their region if their resources reside elsewhere. *Region
-        Formatting:* In Cloud Console deep links, use the region identifier
-        directly (e.g., `region=us`, `region=europe-west1`). In SQL queries
-        against `INFORMATION_SCHEMA`, use the regional dataset qualifier (e.g.,
-        `region-us`, `region-europe-west1`).
+        Formatting:* In Google Cloud console deep links, use the region
+        identifier directly (e.g., `region=us`, `region=europe-west1`). In SQL
+        queries against `INFORMATION_SCHEMA`, use the regional dataset qualifier
+        (e.g., `region-us`, `region-europe-west1`).
 -   **Zero-Row Result Guard:** If querying `TABLE_STORAGE` with
     `WHERE table_schema = '{dataset_id}'` returns 0 rows, do not proceed with an
     empty or zero-usage evaluation. Treat this as an indicator that the dataset
@@ -109,9 +109,9 @@ workflow:
     code and links. Never leave literal `{project_id}` or `{location}`
     placeholders for the user to manually edit.
 -   **No Autonomous Purchasing or Financial Mutations:** Never provide the user
-    with executable scripts (e.g., `gcloud` or `bq` shell commands like
-    `bq update --storage_billing_model=...`) designed to autonomously purchase
-    annual commitments, alter edition tier bindings, or mutate storage billing
-    models. Always guide the user to execute commitment purchases, reservation
-    changes, and storage billing model updates manually via the Cloud Console
-    UI.
+    with executable scripts (for example, Google Cloud CLI or `bq` command-line
+    tool commands like `bq update --storage_billing_model=...`) designed to
+    autonomously purchase annual commitments, alter edition tier bindings, or
+    mutate storage billing models. Always guide the user to execute commitment
+    purchases, reservation changes, and storage billing model updates manually
+    via the Google Cloud console.
