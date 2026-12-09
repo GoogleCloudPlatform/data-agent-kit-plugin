@@ -36,7 +36,7 @@ Twin (`<source_version>` + original code), and the Post-Upgrade Target Twin
 
 Reuse the same `<run_id>` chosen in `synthetic_data_generation.md` Step S1 (or
 omit `_<run_id>` for single-run paths). First, pre-create `.keep` directory
-markers for both GCS event-log prefixes (Serverless `3.0` / Spark `4.0`
+markers for both GCS event-log prefixes (Serverless `3.0+` / Spark `4.0+`
 `RollingEventLogFilesWriter` requires `spark.eventLog.dir` to exist before
 `SparkContext` starts):
 

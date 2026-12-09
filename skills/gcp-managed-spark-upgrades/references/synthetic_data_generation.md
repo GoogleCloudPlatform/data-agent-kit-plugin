@@ -138,7 +138,7 @@ Run the upgraded workload on `<target_version>` against
 log under `<target_path>/eventlogs-synth_<app_id>_<run_id>_temp/`:
 
 First, pre-create a `.keep` directory marker for the GCS event-log prefix
-(Serverless `3.0` / Spark `4.0` `RollingEventLogFilesWriter` requires
+(Serverless `3.0+` / Spark `4.0+` `RollingEventLogFilesWriter` requires
 `spark.eventLog.dir` to exist before `SparkContext` starts):
 
 ```bash

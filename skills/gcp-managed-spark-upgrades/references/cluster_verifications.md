@@ -21,7 +21,12 @@ How to run the optional verification (SKILL.md Step 2) for a cluster job: a temp
 -   **Metastore:** `--dataproc-metastore=<METASTORE_SERVICE>` if the source
     cluster attached a Dataproc Metastore service
     (`config.metastoreConfig.dataprocMetastoreService`).
-- **Hardware:** match the source cluster's machine types, worker count, disks, and accelerators.
+-   **Hardware:** match the source cluster's machine types, worker count, disks,
+    and accelerators (on image `4.0`, GPU clusters require `4.0.x-ml-ubuntu24`).
+-   **Optional components:** carry forward `--optional-components=<COMPONENTS>`,
+    excluding components unsupported on the target image (e.g. `HUDI` on image
+    `4.0`; pre-installed `ICEBERG` and `DELTA` still require explicit
+    activation).
 -   **Cluster properties and initialization actions:** carry forward the source
     cluster's (e.g. `dataproc:pip.packages`, Conda settings, GPU or RAPIDS
     initialization actions), with the Step 1 compatibility changes applied (e.g.
@@ -63,6 +68,7 @@ gcloud dataproc clusters create upg-verify-<unique-id> \
     [--dataproc-metastore=<METASTORE_SERVICE>] \
     [--master-machine-type=<TYPE>] [--worker-machine-type=<TYPE>] [--num-workers=<N>] \
     [--master-accelerator=type=<GPU_TYPE>,count=<N>] [--worker-accelerator=type=<GPU_TYPE>,count=<N>] \
+    [--optional-components=<COMPONENTS>] \
     [--initialization-actions=<URIS>] [--metadata=<KEY=VALUE,...>] \
     [--properties=<PREFIX:PROPERTY=VALUE,...>]
 ```
@@ -125,7 +131,10 @@ gcloud dataproc jobs submit spark-sql \
 
 - `<JOB_ARGS>`: the job arguments gathered in V1, in their original order and with output paths redirected; if there are none, leave out `--` as well. Write each argument as its own single-quoted shell token so the shell doesn't split or expand it (write a single quote inside an argument as `'\''`). For example, source `args` of `["--date=2026-10-01", "--output=gs://prod/curated/rollup"]` become `-- '--date=2026-10-01' '--output=<target_path>/test-output_<app_id>_temp/rollup'`.
 - The command prints the job ID and streams the driver output until the job finishes. If the stream is lost, run `gcloud dataproc jobs wait <JOB_ID> --project=<PROJECT_ID> --region=<REGION>`.
-- Verification passes only if `gcloud dataproc jobs describe <JOB_ID> --project=<PROJECT_ID> --region=<REGION> --format="value(status.state)"` returns `DONE` and the expected test output exists under `<target_path>/test-output_<app_id>_temp/`.
+-   Verification passes only if `gcloud dataproc jobs describe <JOB_ID>
+    --project=<PROJECT_ID> --region=<REGION> --format="value(status.state)"`
+    returns `DONE` and the expected test output exists under
+    `<target_path>/test-output_<app_id>_temp/`.
 - If the job fails, its driver output is at the `driverOutputResourceUri` shown by `gcloud dataproc jobs describe`.
 
 ## V4. Clean up

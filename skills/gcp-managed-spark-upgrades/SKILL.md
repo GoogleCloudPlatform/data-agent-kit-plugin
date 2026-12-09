@@ -41,9 +41,10 @@ the analysis references and labeled sections of the other references.
 -   **Managed Spark**: Google Cloud Managed Service for Apache Spark (formerly
     Dataproc; `gcloud dataproc …` and many docs URLs still say `dataproc`).
 -   **Cluster**: Compute Engine cluster job; **image version** is
-    `<major>.<minor>.<sub-minor>-<distro>` (e.g. `2.2.50-debian12`).
+    `<major>.<minor>.<sub-minor>-<distro>` (e.g. `2.2.50-debian12`,
+    `4.0.0-debian13`).
 -   **Serverless**: Serverless batch; **runtime version** is `<major>.<minor>`
-    only (e.g. `2.2`; sub-minors cannot be pinned).
+    only (e.g. `2.2`, `4.0`; sub-minors cannot be pinned).
 -   **Job type / Track**: Workload type from the type-specific field (see scope
     gate); track is `<major>.<minor>` (may map to different Spark versions on
     clusters vs. Serverless).
@@ -128,8 +129,8 @@ the analysis references and labeled sections of the other references.
 -   **Service account** *(Step 2)*: Reuse the source job/batch's VM/workload SA
     (none recorded means default identity—don't ask; see
     [serverless_input_validations.md](references/serverless_input_validations.md#runtime-3x-platform-changes)
-    for Serverless 3.x identity changes). Without a Job/Batch ID, ask whether to
-    provide one.
+    for Serverless 3.x/4.x identity changes). Without a Job/Batch ID, ask
+    whether to provide one.
 -   **Custom image** *(Cluster Step 2)*: Image URI or `NO` for standard image
     (see
     [cluster_input_validations.md](references/cluster_input_validations.md));
@@ -246,8 +247,12 @@ pre/post parity validation.
         reference and
         [spark_migration_reference.md](references/spark_migration_reference.md)
         (`fetch_migration_notes.py`, Java runtime, connectors, GPU/RAPIDS). For
-        Serverless 1.x/2.x → 3.x, also report
-        [Runtime 3.x platform changes](references/serverless_input_validations.md#runtime-3x-platform-changes).
+        cluster image `4.0` targets, also report
+        [Image 4.0 platform changes](references/cluster_input_validations.md#image-40-platform-changes).
+        For Serverless 1.x/2.x → 3.x/4.x, also report
+        [Runtime 3.x platform changes](references/serverless_input_validations.md#runtime-3x-platform-changes);
+        for Serverless `4.0` targets, also report
+        [Runtime 4.0 platform changes](references/serverless_input_validations.md#runtime-40-platform-changes).
     -   Run baseline build checks
         ([pyspark_analysis.md](references/pyspark_analysis.md#4-build-checks-against-the-target-version),
         [jvm_build_reference.md](references/jvm_build_reference.md#5-build-checks-against-the-target-version),
@@ -343,7 +348,7 @@ Run only when requested, accepted in Step 1.6, or auto-approved (rule 5).
     `roles/dataproc.worker` + data roles. Serverless 1.x/2.x user:
     `roles/dataproc.editor`, `roles/iam.serviceAccountUser`; workload SA:
     `roles/dataproc.worker`, `roles/storage.objectAdmin` + data roles.
-    Serverless 3.x user: `roles/dataproc.serverlessEditor` + data roles (or
+    Serverless 3.x/4.x user: `roles/dataproc.serverlessEditor` + data roles (or
     `roles/iam.serviceAccountUser` with custom SA holding
     `roles/dataproc.serverlessNode` + data roles).
 -   **Delivery (Step 3):** Cluster & Serverless: `roles/storage.objectUser` on

@@ -27,11 +27,12 @@ Spark migration notes, including PySpark's).
 
 Don't infer the target Python version from the track number: the same track can
 ship different Python versions (cluster image 2.2 ships Python 3.11, Serverless
-runtime 2.2 ships Python 3.12, and Serverless runtime 2.3 ships Python 3.11).
-For sanity-checking version pins, use the Python versions that the source and
-target Spark versions support and the target PySpark's minimum pandas, NumPy,
-and PyArrow versions: the index that `fetch_migration_notes.py` prints lists
-them ("Spark Migration Notes" in `spark_migration_reference.md`, which also says
+runtime 2.2 ships Python 3.12, and Serverless runtime 2.3 ships Python 3.11;
+cluster image and Serverless runtime 4.0 both ship Python 3.13). For
+sanity-checking version pins, use the Python versions that the source and target
+Spark versions support and the target PySpark's minimum pandas, NumPy, and
+PyArrow versions: the index that `fetch_migration_notes.py` prints lists them
+("Spark Migration Notes" in `spark_migration_reference.md`, which also says
 where to find any that it marks as unavailable). Also check that
 `requirements.txt` or `setup.py` doesn't force an incompatible Python version.
 
@@ -69,7 +70,8 @@ PySpark's minimum versions (section 1).
     `2.1.119+`, `2.2.87+`, and `2.3.36+` (older cluster images that still have
     them are no longer allowed), and Serverless runtimes `1.2.89+`, `2.2.89+`,
     and `2.3.42+`. The affected versions changed over several releases, so check
-    the [release notes](https://cloud.google.com/dataproc/docs/release-notes)
+    the
+    [release notes](https://docs.cloud.google.com/managed-spark/docs/release-notes)
     for the target version.
 -   Without preconfigured channels, the `dataproc:conda.packages` property and a
     plain `conda install <package>` fail. Declare the channel explicitly:
@@ -81,10 +83,11 @@ PySpark's minimum versions (section 1).
         (or an explicit mirror channel).
 -   If Conda is configured through cluster properties, the code can't fix it:
     report the change needed when the target cluster is created.
--   **Image 3.0 uses Pixi:** cluster image 3.0 (and Serverless runtime 3.0)
-    manages Python with Pixi instead of Conda, with `conda-forge` preconfigured
-    via `prefix.dev`. On cluster image 3.0, `dataproc:conda.packages` (run via
-    `pixi add`; pass `<package>==<version>` without `<channel>::` prefixes) and
+-   **Images and runtimes 3.0+ use Pixi:** cluster images `3.0` and `4.0` (and
+    Serverless runtimes `3.0` and `4.0`) manage Python with Pixi instead of
+    Conda, with `conda-forge` preconfigured via `prefix.dev`. On cluster images
+    `3.0` and `4.0`, `dataproc:conda.packages` (run via `pixi add`; pass
+    `<package>==<version>` without `<channel>::` prefixes) and
     `dataproc:pip.packages` remain supported, whereas
     `dataproc:conda.env.config.uri` (`environment.yml`) and `conda install` in
     initialization actions do not work—migrate those to
@@ -131,7 +134,7 @@ a specific version of `pyspark` into the execution environment without a full
 installation. This check downloads the `pyspark` package (several hundred MB).
 Execute the job's own import statements for the standard library, `pyspark`,
 pandas, NumPy, and PyArrow with the target Python and PySpark, with the
-`[sql,ml]` extras that install NumPy, pandas, and PyArrow across Spark 2.4–4.1
+`[sql,ml]` extras that install NumPy, pandas, and PyArrow across Spark 2.4–4.2+
 (add `connect` on Spark 3.4+ or `pipelines` on Spark 4.1+ only when the job
 imports `pyspark.sql.connect` or `pyspark.pipelines`):
 

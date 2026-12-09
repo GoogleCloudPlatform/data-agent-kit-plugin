@@ -109,9 +109,15 @@ against the target grammar and property definitions.
         compatibility with the target image's Hive version from "Component
         Versions" (`spark_migration_reference.md`), and carry
         `--dataproc-metastore=<METASTORE_SERVICE>` forward to Step 2 when set.
+        On image `4.0`, note the Hive 4.2 metastore and Delta Lake 4.x
+        limitations (`cluster_input_validations.md`, "Image 4.0 platform
+        changes").
     -   On Serverless, check
         `environmentConfig.peripheralsConfig.metastoreService`
-        (`--metastore-service`) and carry it forward to Step 2.
+        (`--metastore-service`) and carry it forward to Step 2. On runtime
+        `4.0`, note that the Lakehouse runtime catalog is the default Spark
+        catalog (`serverless_input_validations.md`, "Runtime 4.0 platform
+        changes").
     -   If the workload uses catalog extensions (`spark.sql.extensions`,
         `spark.sql.catalog.<name>`), check that any catalog jars or packages
         match the target's Spark and Scala versions (`jvm_build_reference.md`,
@@ -167,8 +173,8 @@ in `.sql` resource files loaded by a host job, or extracted from inline
 in a PySpark, Scala, or Java job parses and resolves against the target Spark
 version. Run them twice in Step 1: on the original SQL during the analysis (each
 failure is a finding), and on the upgraded SQL in Step 1.6 (all checks must
-pass). Take `<TARGET_PYTHON>` (e.g. `3.12`) and `<TARGET_SPARK>` (e.g. `4.1.2`
-or `4.0.0`) from the target's component page.
+pass). Take `<TARGET_PYTHON>` (e.g. `3.12` or `3.13`) and `<TARGET_SPARK>` (e.g.
+`4.1.2`, `4.0.0`, or `4.2.0`) from the target's component page.
 
 -   Copy the `.sql` files (or write extracted inline SQL statements separated by
     `;\n`, wrapping standalone `expr(...)` / `selectExpr(...)` expressions as
