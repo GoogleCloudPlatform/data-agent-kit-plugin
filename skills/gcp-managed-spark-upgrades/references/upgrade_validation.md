@@ -20,8 +20,7 @@ source workload:
     with `synthesize_from_event_log.py` at the requested scale
     (`--scale=1mb|10mb|100mb|1gb|10gb|100gb|1tb` or `--scale=<FLOAT>`), and
     materialize isolated synthetic inputs under
-    `<target_path>/synth-input_<app_id>_<run_id>_temp/` (or
-    `<target_path>/synth-input_<app_id>_temp/`).
+    `<target_path>/synth-input_<app_id>_<run_id>_temp/`.
 -   Confirm `<target_path>/synth-input_<app_id>_<run_id>_temp/manifest.json`
     exists and reports `"status": "PASSED"` before proceeding to V-Val 1.
 
@@ -34,38 +33,41 @@ the synthetic input location, the requested `--scale`, the Pre-Upgrade Baseline
 Twin (`<source_version>` + original code), and the Post-Upgrade Target Twin
 (`<target_version>` + upgraded code).
 
-Reuse the same `<run_id>` chosen in `synthetic_data_generation.md` Step S1 (or
-omit `_<run_id>` for single-run paths). First, pre-create `.keep` directory
-markers for both GCS event-log prefixes (Serverless `3.0+` / Spark `4.0+`
-`RollingEventLogFilesWriter` requires `spark.eventLog.dir` to exist before
-`SparkContext` starts):
+Reuse the same mandatory `<run_id>` from Step 1 across every local file,
+directory, GCS prefix, and GCP resource name. First, pre-create `.keep`
+directory markers for both GCS event-log prefixes using an empty file inside the
+run-isolated directory (never bare `.keep` in CWD or Unix-only `/dev/null`;
+Serverless `3.0+` / Spark `4.0+` `RollingEventLogFilesWriter` requires
+`spark.eventLog.dir` to exist before `SparkContext` starts):
 
 ```bash
-python3 -c "open('.keep', 'wb').close()"
-gcloud storage cp .keep <target_path>/eventlogs-source_<app_id>_<run_id>_temp/.keep
-gcloud storage cp .keep <target_path>/eventlogs-target_<app_id>_<run_id>_temp/.keep
-python3 -c "import os; os.remove('.keep')"
+python3 -c "import os; os.makedirs('synth_<app_id>_<run_id>_temp', exist_ok=True); open('synth_<app_id>_<run_id>_temp/.keep', 'wb').close()"
+gcloud storage cp synth_<app_id>_<run_id>_temp/.keep <target_path>/eventlogs-source_<app_id>_<run_id>_temp/.keep
+gcloud storage cp synth_<app_id>_<run_id>_temp/.keep <target_path>/eventlogs-target_<app_id>_<run_id>_temp/.keep
+python3 -c "import os; os.remove('synth_<app_id>_<run_id>_temp/.keep')"
 ```
 
 1.  **Pre-Upgrade Baseline Twin (`<source_version>` + original un-upgraded
     code)**:
     -   Inputs: `<target_path>/synth-input_<app_id>_<run_id>_temp/`.
     -   Outputs: redirect to `<target_path>/out-source_<app_id>_<run_id>_temp/`
-        (via `<script>_io_shim_<app_id>_temp.py` from
+        (via `<script>_io_shim_<app_id>_<run_id>_temp.py` from
         `synthetic_data_generation.md` for PySpark, or redirected CLI
         arguments/properties/temporary `_temp` artifacts). Never modify the
         working copy's production paths.
     -   Enable event logging by adding to `--properties`:
         `spark.eventLog.enabled=true,spark.eventLog.dir=<target_path>/eventlogs-source_<app_id>_<run_id>_temp`
-    -   Use resource ID `upg-verify-src-<run_id>` (delete temporary source
-        clusters immediately once the job finishes).
+    -   Use resource ID `upg-verify-src-<run_id>` with
+        `--labels=purpose=upgrade-validation,run-id=<run_id>` (delete only this
+        run's temporary source cluster immediately once the job finishes).
 2.  **Post-Upgrade Target Twin (`<target_version>` + upgraded code)**:
     -   Inputs: the **exact same** synthetic dataset at
         `<target_path>/synth-input_<app_id>_<run_id>_temp/`.
     -   Outputs: redirect to `<target_path>/out-target_<app_id>_<run_id>_temp/`.
     -   Enable event logging by adding to `--properties`:
         `spark.eventLog.enabled=true,spark.eventLog.dir=<target_path>/eventlogs-target_<app_id>_<run_id>_temp`
-    -   Use resource ID `upg-verify-tgt-<run_id>`.
+    -   Use resource ID `upg-verify-tgt-<run_id>` with
+        `--labels=purpose=upgrade-validation,run-id=<run_id>`.
 
 For PySpark workloads using the non-invasive I/O shim from
 `synthetic_data_generation.md`, pass the shim as the main PySpark file, include
@@ -87,27 +89,27 @@ the target script (original for Baseline Twin, upgraded for Target Twin) via
 
     ```bash
     uv run <skill_dir>/scripts/certify_upgrade_parity.py \
-        --dataspec=synth_<app_id>_temp/dataspec_<app_id>_temp.json \
-        --emit-spark-parity-job=synth_<app_id>_temp/parity_check_<app_id>_temp.py
+        --dataspec=synth_<app_id>_<run_id>_temp/dataspec_<app_id>_<run_id>_temp.json \
+        --emit-spark-parity-job=synth_<app_id>_<run_id>_temp/parity_check_<app_id>_<run_id>_temp.py
     ```
 
-2.  **Stage and run `parity_check_<app_id>_temp.py` on `<target_version>`**
-    (`upg-verify-parity-<run_id>`, or on the target verification cluster before
-    deleting it):
+2.  **Stage and run `parity_check_<app_id>_<run_id>_temp.py` on
+    `<target_version>`** (`upg-verify-parity-<run_id>`, or on the target
+    verification cluster `upg-verify-tgt-<run_id>` before deleting it):
 
     ```bash
-    gcloud storage cp synth_<app_id>_temp/parity_check_<app_id>_temp.py \
-        <target_path>/upg-verify_<app_id>_<run_id>_temp/parity_check_<app_id>_temp.py
+    gcloud storage cp synth_<app_id>_<run_id>_temp/parity_check_<app_id>_<run_id>_temp.py \
+        <target_path>/upg-verify_<app_id>_<run_id>_temp/parity_check_<app_id>_<run_id>_temp.py
 
     gcloud dataproc batches submit pyspark \
-        <target_path>/upg-verify_<app_id>_<run_id>_temp/parity_check_<app_id>_temp.py \
+        <target_path>/upg-verify_<app_id>_<run_id>_temp/parity_check_<app_id>_<run_id>_temp.py \
         --batch=upg-verify-parity-<run_id> \
         --project=<PROJECT_ID> \
         --region=<REGION> \
         --version=<TARGET_RUNTIME> \
         --subnet=<SUBNET> \
         --ttl=1h \
-        --labels=purpose=upgrade-parity-check \
+        --labels=purpose=upgrade-parity-check,run-id=<run_id> \
         [--service-account=<SA_EMAIL>] \
         [--jars=<URIS>] \
         [--properties=<KEY=VALUE,...>] \
@@ -131,13 +133,13 @@ the target script (original for Baseline Twin, upgraded for Target Twin) via
 
     ```bash
     uv run <skill_dir>/scripts/certify_upgrade_parity.py \
-        --dataspec=synth_<app_id>_temp/dataspec_<app_id>_temp.json \
+        --dataspec=synth_<app_id>_<run_id>_temp/dataspec_<app_id>_<run_id>_temp.json \
         --manifest=<target_path>/synth-input_<app_id>_<run_id>_temp/manifest.json \
         --parity-results=<target_path>/upg-verify_<app_id>_<run_id>_temp/sink_parity_results.json \
         --baseline-event-log=<target_path>/eventlogs-source_<app_id>_<run_id>_temp \
         --target-event-log=<target_path>/eventlogs-target_<app_id>_<run_id>_temp \
-        --report-json=synth_<app_id>_temp/certification_scorecard.json \
-        --report-md=synth_<app_id>_temp/certification_report.md
+        --report-json=synth_<app_id>_<run_id>_temp/certification_scorecard.json \
+        --report-md=synth_<app_id>_<run_id>_temp/certification_report.md
     ```
 
 4.  **Certification Contract**:
@@ -176,30 +178,30 @@ the target script (original for Baseline Twin, upgraded for Target Twin) via
 ## V-Val 3. Remediate Divergences & Clean Up
 
 -   If `certify_upgrade_parity.py` exits `1` (`FAILED`), inspect
-    `certification_scorecard.json` to pinpoint the failing gate (`C1`
-    decimal/nullability drift, `C4` extra `NULL`s from ANSI casts or datetime
-    pattern changes, `C9` native execution fallback, etc.), fix the
-    compatibility issue in the working copy, rebuild if needed, and re-run the
-    Target Twin + comparator (up to 3 retries: `<attempt>` = `2`, `3`, `4`). On
-    each retry, append an attempt suffix (`-r<attempt>` in resource IDs,
-    `_r<attempt>` in GCS prefixes) while keeping the original Baseline Twin
-    outputs and event logs unchanged:
-    -   Pre-create a `.keep` marker under the fresh Target event-log prefix
-        `<target_path>/eventlogs-target_<app_id>_<run_id>_r<attempt>_temp/.keep`
-        so Spark `eventLog.dir` exists and never mixes multiple event logs
-        (which fails `--target-event-log` with exit code `2`).
-    -   Use fresh Target output prefix
-        `<target_path>/out-target_<app_id>_<run_id>_r<attempt>_temp/`, fresh
-        comparator `--results-uri`
-        `<target_path>/upg-verify_<app_id>_<run_id>_temp/sink_parity_results_r<attempt>.json`,
-        and fresh batch/cluster IDs `upg-verify-tgt-<run_id>-r<attempt>` and
-        `upg-verify-parity-<run_id>-r<attempt>`.
-    -   Pass the new retry prefixes/URIs to the comparator and
-        `certify_upgrade_parity.py` (`--target-output`, `--results-uri`,
-        `--parity-results`, `--target-event-log`).
--   Delete every temporary verification cluster (`upg-verify-src-<run_id>`,
-    `upg-verify-tgt-<run_id>`) immediately after execution
-    (`gcloud dataproc clusters delete ... --quiet`).
--   Include the full Markdown scorecard from `certification_report.md` in the
-    Step 3 handover report, and ensure no `_temp` paths appear in the delivered
+    `synth_<app_id>_<run_id>_temp/certification_scorecard.json` to pinpoint the
+    failing gate (`C1` decimal/nullability drift, `C4` extra `NULL`s from ANSI
+    casts or datetime pattern changes, `C9` native execution fallback, etc.),
+    fix the compatibility issue in the working copy, rebuild if needed,
+    pre-create the `.keep` directory marker at the new retry event-log prefix
+    `<target_path>/eventlogs-target_<app_id>_<run_id>_r<attempt>_temp/.keep`
+    using the same run-isolated command from V-Val 1 (required on Serverless
+    `3.0+` / Spark `4.0+` so `RollingEventLogFilesWriter` does not fail at
+    `SparkContext` startup), re-run the Target Twin + comparator with fresh
+    attempt-suffixed IDs and paths (`upg-verify-tgt-<run_id>-r<attempt>`,
+    `upg-verify-parity-<run_id>-r<attempt>`,
+    `out-target_<app_id>_<run_id>_r<attempt>_temp/`,
+    `eventlogs-target_<app_id>_<run_id>_r<attempt>_temp/`, and
+    `sink_parity_results_r<attempt>.json`, where `<attempt>` is `2`, `3`, `4`
+    for up to 3 retries after the initial run) while keeping the original
+    Baseline Twin outputs and event logs unchanged, and re-certify with the
+    new retry prefixes/URIs so failed-attempt logs and outputs never
+    contaminate `C8` or `parse_event_log`.
+-   Delete **only** the temporary verification clusters created for this
+    `<run_id>` (`upg-verify-src-<run_id>`, `upg-verify-tgt-<run_id>`, and any
+    `-r<attempt>` retry clusters of this run) immediately after execution
+    (`gcloud dataproc clusters delete ... --quiet`; never wildcard-delete
+    clusters belonging to other concurrent runs).
+-   Include the full Markdown scorecard from
+    `synth_<app_id>_<run_id>_temp/certification_report.md` in the Step 3
+    handover report, and ensure no `_temp` paths appear in the delivered
     production code.

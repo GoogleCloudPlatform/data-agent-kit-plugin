@@ -21,7 +21,14 @@ analysis references, listed in the SKILL.md scope gate.
     release ignores or removed, and link to the same sections of earlier
     releases:
     `https://docs.oracle.com/en/java/javase/<java_version>/docs/specs/man/java.html`
-- GCP Managed Spark release notes: https://docs.cloud.google.com/managed-spark/docs/release-notes
+-   GCP Managed Spark release notes:
+    https://docs.cloud.google.com/managed-spark/docs/release-notes
+-   GCP Managed Spark sub-minor library upgrades (Python and Java/JAR library
+    version changes and breaking-change remarks across sub-minor releases):
+    -   Clusters:
+        https://docs.cloud.google.com/managed-spark/docs/release-notes/image-library-upgrades
+    -   Serverless:
+        https://docs.cloud.google.com/managed-spark/docs/release-notes/serverless-library-upgrades
 
 ## Version to Spark Mapping
 
@@ -99,6 +106,21 @@ Use the track component baselines above for quick analysis or when offline/read-
     release).
 
 For the source, use the column of the source version; if you know only its track, say which column you assumed.
+
+When resolving preinstalled Python or Java/JAR library versions that are not
+pinned on the component page (including `4.0` images/runtimes or sub-minor
+upgrades within the same track), also consult the sub-minor library upgrades
+pages and check their `Remarks` column for potential breaking changes:
+
+-   **Cluster**:
+    https://docs.cloud.google.com/managed-spark/docs/release-notes/image-library-upgrades
+    (Java/JAR upgrades apply across all OS variants; Python tables cover the
+    standard image environment with dedicated subsections for `ml-ubuntu`
+    images).
+-   **Serverless**:
+    https://docs.cloud.google.com/managed-spark/docs/release-notes/serverless-library-upgrades
+    (major and minor Python and JAR library upgrades across Serverless sub-minor
+    runtime releases).
 
 ## Java Runtime
 
@@ -220,14 +242,27 @@ If the source cluster or job uses GPUs or the RAPIDS Accelerator for Apache Spar
         and the
         [NVIDIA Spark RAPIDS on GCP guide](https://docs.nvidia.com/cudf-spark/latest/getting-started/google-cloud-dataproc.html).
 3. **Remediate and plan verification:**
-   - Update hardcoded `rapids-4-spark` jar URIs or versions (in `spark.jars`, `spark.jars.packages`, job arguments, or cluster configs) to a version compatible with the target (or use the preconfigured ML image where applicable, such as `2.3-ml-ubuntu22`).
-   - Remove standalone `cudf-*.jar` references when moving to RAPIDS 23.08 or later.
-   - Replace deprecated `spark.rapids.*` properties.
-   - If initialization actions install RAPIDS, set the `rapids-version` metadata attribute on the target cluster to the compatible version.
-   - **Verification planning (always mention when advising on GPU upgrades):**
-     - Verify GPU accelerator availability in the target region/zone via `gcloud compute accelerator-types list --filter="name=<GPU_TYPE>"` and check regional GPU quota before creating the temporary verification cluster with matching worker accelerator configuration.
-     - Isolate verification outputs to a temporary staging/target location (via CLI arguments or a temporary `_temp` copy of the script) so production output paths are never overwritten during testing, while preserving the original production output path in the final handed-over script.
-     - Mandate deleting the temporary verification cluster (`gcloud dataproc clusters delete <CLUSTER_NAME> --region=<REGION> --quiet`) immediately after verification completes so expensive GPU nodes are not left running.
+    - Update hardcoded `rapids-4-spark` jar URIs or versions (in `spark.jars`, `spark.jars.packages`, job arguments, or cluster configs) to a version compatible with the target (or use the preconfigured ML image where applicable, such as `2.3-ml-ubuntu22`).
+    - Remove standalone `cudf-*.jar` references when moving to RAPIDS 23.08 or later.
+    - Replace deprecated `spark.rapids.*` properties.
+    - If initialization actions install RAPIDS, set the `rapids-version` metadata attribute on the target cluster to the compatible version.
+    - **Verification planning (always mention when advising on GPU upgrades):**
+        -   Verify GPU accelerator availability in the target region/zone via
+            `gcloud compute accelerator-types list --filter="name=<GPU_TYPE>"`
+            and check regional GPU quota before creating the temporary
+            verification cluster (`upg-verify-<run_id>`, labeled
+            `purpose=upgrade-verification,run-id=<run_id>`) with matching worker
+            accelerator configuration.
+        -   Isolate verification outputs to a run-scoped temporary
+            staging/target location (including `<run_id>`, via CLI arguments or
+            a temporary `_<app_id>_<run_id>_temp` copy of the script) so
+            production output paths and concurrent runs never overwrite each
+            other during testing, while preserving the original production
+            output path in the final handed-over script.
+        -   Mandate deleting only this run's temporary verification cluster
+            (`gcloud dataproc clusters delete <CLUSTER_NAME> --region=<REGION>
+            --quiet`, never wildcard-deleting other clusters) immediately after
+            verification completes so expensive GPU nodes are not left running.
 
 ## Spark Migration Notes
 
@@ -238,7 +273,7 @@ e.g. `3.5.3` and `4.1.2`, or a source known only as `<major>.<minor>`):
 1.  **Fetch the notes.**
 
     ```bash
-    uv run <skill_dir>/scripts/fetch_migration_notes.py --from=<source_spark> --to=<target_spark> --out=migration_notes_<app_id>_temp
+    uv run <skill_dir>/scripts/fetch_migration_notes.py --from=<source_spark> --to=<target_spark> --out=migration_notes_<app_id>_<run_id>_temp
     ```
 
     The script downloads the Core, SQL, Structured Streaming, MLlib, and PySpark
@@ -269,11 +304,12 @@ e.g. `3.5.3` and `4.1.2`, or a source known only as `<major>.<minor>`):
     -   `2`: a Spark version is invalid, the target has no Apache Spark release
         tag or branch, or `--out` isn't a directory of its own. Re-check the
         versions from "Component Versions", or use a new
-        `migration_notes_<app_id>_temp` directory, and run the script again.
+        `migration_notes_<app_id>_<run_id>_temp` directory, and run the script
+        again.
 2.  **Check every note.** You MUST read each file that the index lists, in full,
     and check each note against the code, its dependency manifests, Spark
     properties, and job arguments; don't skip notes by guessing their
     importance. Each note that applies is a finding, fixed as SKILL.md rule 2
     describes; a note about a feature the job doesn't use needs no change.
-    Delete `migration_notes_<app_id>_temp/` in SKILL.md Step 3 after writing the
-    report.
+    Delete only `migration_notes_<app_id>_<run_id>_temp/` in SKILL.md Step 3
+    after writing the report.

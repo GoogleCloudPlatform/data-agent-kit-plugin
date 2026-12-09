@@ -48,9 +48,10 @@ against the target grammar and property definitions.
     -   Cluster jobs (`sparkSqlJob`) specify either `queryFileUri` (`--file`) or
         inline `queryList.queries` (`-e` / `--execute`). When a cluster job uses
         inline `queryList.queries`, save the queries (joined with `;\n`) to
-        `src_<app_id>_temp/<app_id>.sql` so they can be checked, upgraded, and
-        delivered like a script file, and note in the report whether production
-        should switch to `--file` or update its inline `-e` string.
+        `src_<app_id>_<run_id>_temp/<app_id>.sql` so they can be checked,
+        upgraded, and delivered like a script file, and note in the report
+        whether production should switch to `--file` or update its inline `-e`
+        string.
     -   Serverless batches (`sparkSqlBatch`) always take a script file URI
         (`queryFileUri`, passed as the positional `SQL_SCRIPT` argument to
         `gcloud dataproc batches submit spark-sql`).
@@ -58,7 +59,7 @@ against the target grammar and property definitions.
         `sqlContext.sql(...)`, `selectExpr(...)`, `expr(...)`) or reads `.sql`
         resource files, host language compilers do not validate the embedded SQL
         text. Extract every SQL statement and `SET` / `spark.conf.set` property
-        into `build_<app_id>_temp/`—wrapping standalone `expr(...)` /
+        into `build_<app_id>_<run_id>_temp/`—wrapping standalone `expr(...)` /
         `selectExpr(...)` column expressions in `SELECT <expr>` and substituting
         any host string interpolations with representative literal values in the
         temporary copy—so they are checked against `sql.md` and validated by the
@@ -130,20 +131,21 @@ against the target grammar and property definitions.
         `TRUNCATE TABLE`, `DROP TABLE`, and `ALTER TABLE` statement for output
         paths and target tables.
     -   During Step 2 verification, redirect all storage output paths to
-        `<target_path>/test-output_<app_id>_temp/`—either by overriding output
-        path variables in `--params` (clusters) or `--vars` (Serverless), via
-        job arguments for host jobs, or by creating a temporary copy
-        (`<script>_<app_id>_temp.sql` or a temporary host script/jar) with
-        redirected `DIRECTORY` / `LOCATION` paths so production GCS paths are
-        never modified. For non-storage table targets and catalog-mutating
-        statements (`INSERT INTO`, `INSERT OVERWRITE TABLE`, `MERGE INTO`,
-        managed `CREATE [OR REPLACE] TABLE` or
+        `<target_path>/test-output_<app_id>_<run_id>_temp/`—either by overriding
+        output path variables in `--params` (clusters) or `--vars` (Serverless),
+        via job arguments for host jobs, or by creating a temporary copy
+        (`<script>_<app_id>_<run_id>_temp.sql` or a temporary host script/jar)
+        with redirected `DIRECTORY` / `LOCATION` paths so production GCS paths
+        and concurrent runs never interfere. For non-storage table targets and
+        catalog-mutating statements (`INSERT INTO`, `INSERT OVERWRITE TABLE`,
+        `MERGE INTO`, managed `CREATE [OR REPLACE] TABLE` or
         `CREATE [OR REPLACE] TABLE ... AS SELECT` without `LOCATION`, `UPDATE`,
         `DELETE FROM`, `TRUNCATE TABLE`, `DROP TABLE`, or `ALTER TABLE`), ask
-        the user for a test destination (SKILL.md rule 4) rather than inventing
-        `_temp` table names in a production database or catalog. Keep the
-        original production paths and table names in the working copy delivered
-        in Step 3.
+        the user for a test destination (SKILL.md rule 4)—and namespace any test
+        tables created inside a shared test database or catalog with
+        `_<run_id>_temp`—rather than inventing `_temp` table names in a
+        production database or catalog. Keep the original production paths and
+        table names in the working copy delivered in Step 3.
 
 ## 3. UDF, UDAF, and SerDe Jars
 
@@ -178,11 +180,12 @@ pass). Take `<TARGET_PYTHON>` (e.g. `3.12` or `3.13`) and `<TARGET_SPARK>` (e.g.
 
 -   Copy the `.sql` files (or write extracted inline SQL statements separated by
     `;\n`, wrapping standalone `expr(...)` / `selectExpr(...)` expressions as
-    `SELECT <expr>`) to `build_<app_id>_temp/` and run the checks there. Delete
-    `build_<app_id>_temp/` after recording the results.
+    `SELECT <expr>`) to `build_<app_id>_<run_id>_temp/` and run the checks
+    there. Delete only `build_<app_id>_<run_id>_temp/` after recording the
+    results.
 -   If the SQL contains variable placeholders (`${var}`, `${hivevar:var}`,
     `${hiveconf:var}`) or host-language format tokens, substitute them in the
-    `build_<app_id>_temp/` copy using the job's `scriptVariables` /
+    `build_<app_id>_<run_id>_temp/` copy using the job's `scriptVariables` /
     `queryVariables` (or representative sample values when variables are not
     supplied) before running the parser check, so unexpanded placeholders do not
     cause false syntax errors.
@@ -205,22 +208,24 @@ statements and strip comments while preserving `/*+ ... */` hints):
 uv run --no-project --python=<TARGET_PYTHON> \
   --with=pyspark==<TARGET_SPARK> --with=sqlparse \
   -- <skill_dir>/scripts/validate_spark_sql.py \
-  --work-dir=build_<app_id>_temp \
-  build_<app_id>_temp/<SQL_FILE>
+  --work-dir=build_<app_id>_<run_id>_temp \
+  --app-name=sql_validator_<run_id> \
+  build_<app_id>_<run_id>_temp/<SQL_FILE>
 ```
 
 **Fallback with `pip` (when `uv` is unavailable):**
 
-Create an isolated temporary virtual environment inside `build_<app_id>_temp/`
-so nothing is installed globally and it is removed when `build_<app_id>_temp/`
-is deleted:
+Create an isolated temporary virtual environment inside
+`build_<app_id>_<run_id>_temp/` so nothing is installed globally and it is
+removed when `build_<app_id>_<run_id>_temp/` is deleted:
 
 ```bash
-python3 -m venv build_<app_id>_temp/.venv
-build_<app_id>_temp/.venv/bin/pip install -q "pyspark==<TARGET_SPARK>" sqlparse
-build_<app_id>_temp/.venv/bin/python <skill_dir>/scripts/validate_spark_sql.py \
-  --work-dir=build_<app_id>_temp \
-  build_<app_id>_temp/<SQL_FILE>
+python3 -m venv build_<app_id>_<run_id>_temp/.venv
+build_<app_id>_<run_id>_temp/.venv/bin/pip install -q "pyspark==<TARGET_SPARK>" sqlparse
+build_<app_id>_<run_id>_temp/.venv/bin/python <skill_dir>/scripts/validate_spark_sql.py \
+  --work-dir=build_<app_id>_<run_id>_temp \
+  --app-name=sql_validator_<run_id> \
+  build_<app_id>_<run_id>_temp/<SQL_FILE>
 ```
 
 -   If `uv` is unavailable and the local `python3` version differs from
@@ -255,10 +260,10 @@ build_<app_id>_temp/.venv/bin/python <skill_dir>/scripts/validate_spark_sql.py \
 ### 4.2. L2: Function Registry & UDF Jar Check
 
 -   **Built-in function check:** When `uv` or the temporary `pip` virtual
-    environment (`build_<app_id>_temp/.venv`) is available, check that every SQL
-    function invoked in the queries is registered in the target Spark's
-    `spark.catalog.listFunctions()` (excluding custom UDFs registered by the
-    script or host job), or check function names and argument types against
+    environment (`build_<app_id>_<run_id>_temp/.venv`) is available, check that
+    every SQL function invoked in the queries is registered in the target
+    Spark's `spark.catalog.listFunctions()` (excluding custom UDFs registered by
+    the script or host job), or check function names and argument types against
     `sql.md`.
 -   **UDF/SerDe jar check (when the job attaches jars):** Run the jar inspection
     and build checks in `jvm_build_reference.md` (sections 1 and 5) on every

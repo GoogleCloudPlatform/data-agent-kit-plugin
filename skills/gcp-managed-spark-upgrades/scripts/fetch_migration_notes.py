@@ -52,6 +52,7 @@ import gzip
 import http.client
 import os
 import re
+import secrets
 import sys
 import time
 from typing import Optional, Sequence, Tuple
@@ -510,6 +511,30 @@ def clear_output(out_dir: str) -> list[str]:
   return others
 
 
+def _atomic_write_text(path: str, content: str) -> None:
+  """Atomically writes UTF-8 text via a unique temp file in the target dir."""
+  abs_path = os.path.abspath(path)
+  parent = os.path.dirname(abs_path)
+  os.makedirs(parent, exist_ok=True)
+  tmp_path = os.path.join(
+      parent,
+      f".{os.path.basename(abs_path)}.{os.getpid()}.{secrets.token_hex(4)}.tmp",
+  )
+  created = False
+  try:
+    with open(tmp_path, "x", encoding="utf-8") as fh:
+      created = True
+      fh.write(content)
+    os.replace(tmp_path, abs_path)
+  except BaseException:
+    if created:
+      try:
+        os.remove(tmp_path)
+      except OSError:
+        pass
+    raise
+
+
 def write_guide(
     result: GuideResult, path: str, source_text: str, target_text: str
 ) -> None:
@@ -522,8 +547,7 @@ def write_guide(
   ]
   for title, body in result.sections:
     lines += [f"## {title}", "", body, ""]
-  with open(path, "w", encoding="utf-8") as f:
-    f.write("\n".join(lines))
+  _atomic_write_text(path, "\n".join(lines))
 
 
 def _plural(count: int, noun: str) -> str:
@@ -596,8 +620,8 @@ def _parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
       required=True,
       help=(
           "Output directory for the notes alone, e.g."
-          " migration_notes_<app_id>_temp. The files of an earlier run in it"
-          " are deleted first."
+          " migration_notes_<app_id>_<run_id>_temp. The files of an earlier run"
+          " in it are deleted first."
       ),
   )
   return parser.parse_args(argv)
@@ -625,7 +649,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
       print(
           "Error: the script doesn't overwrite files that it didn't write:"
           f" {', '.join(others)}. Pass an --out directory for the notes alone,"
-          " e.g. migration_notes_<app_id>_temp.",
+          " e.g. migration_notes_<app_id>_<run_id>_temp.",
           file=sys.stderr,
       )
       return 2
@@ -711,8 +735,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
   )
   index = "\n".join(lines)
   try:
-    with open(os.path.join(args.out, _INDEX_FILE), "w", encoding="utf-8") as f:
-      f.write(index + "\n")
+    _atomic_write_text(os.path.join(args.out, _INDEX_FILE), index + "\n")
   except OSError as e:
     print(f"Error: couldn't write to --out={args.out} ({e}).", file=sys.stderr)
     return 2

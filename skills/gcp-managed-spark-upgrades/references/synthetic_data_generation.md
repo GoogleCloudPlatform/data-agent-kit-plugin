@@ -42,8 +42,9 @@ paths are hardcoded in the script):
 ```bash
 uv run <skill_dir>/scripts/synthesize_from_event_log.py \
     --event-log=<EVENT_LOG_PATH_OR_GS_URI> \
-    --output-dir=synth_<app_id>_temp \
+    --output-dir=synth_<app_id>_<run_id>_temp \
     --app-id=<app_id> \
+    --run-id=<run_id> \
     [--scale=<1mb|10mb|100mb|1gb|10gb|100gb|1tb|FLOAT>] \
     [--min-rows=50] \
     [--no-hazards] \
@@ -58,41 +59,41 @@ uv run <skill_dir>/scripts/synthesize_from_event_log.py \
         proportionally to their observed event-log byte weights, calculates
         adaptive partition counts (~128 MiB per part file at `>= 128 MiB`,
         scaling cleanly from `1mb` to `1tb`), and embeds a two-point marginal
-        on-disk calibration probe in `datagen_<app_id>_temp.py` so compressed
-        formats (Parquet/ORC) and text formats (CSV/JSON) closely match the
-        requested target size.
+        on-disk calibration probe in `datagen_<app_id>_<run_id>_temp.py` so
+        compressed formats (Parquet/ORC) and text formats (CSV/JSON) closely
+        match the requested target size.
     -   **Row-multiplier mode**: Pass `--scale=<FLOAT>` (default `1.0`, e.g.
         `--scale=0.5`) and `--min-rows=<INT>` (default `50`) to scale each
         table's observed event-log scan row count (`base_rows * scale`).
     -   Users can also override `--scale=<VALUE>` (either a size preset or a
-        float multiplier) at runtime when submitting `datagen_<app_id>_temp.py`
-        on Spark.
+        float multiplier) at runtime when submitting
+        `datagen_<app_id>_<run_id>_temp.py` on Spark.
 -   Exit code `2` indicates a missing, unreadable, or scan-free Spark event
     log—report the exact gate message to the user and ask for a valid Spark
     event log containing the workload's input scans.
--   On exit code `0`, the script writes into `synth_<app_id>_temp/`:
-    -   `dataspec_<app_id>_temp.json`: extracted input table schemas (from
-        untruncated `SparkPlanInfo.metadata` and formatted plans), storage
+-   On exit code `0`, the script writes into `synth_<app_id>_<run_id>_temp/`:
+    -   `dataspec_<app_id>_<run_id>_temp.json`: extracted input table schemas
+        (from untruncated `SparkPlanInfo.metadata` and formatted plans), storage
         formats, `Union`-propagated join-key domains, `HashAggregate`
         grouping-key cardinalities, filter anchors & selectivities,
         `CAST`/`TRY_CAST` semantic hints, adaptive partition plans, and sink
         contracts.
-    -   `datagen_<app_id>_temp.py`: standalone PySpark generator that calibrates
-        on-disk bytes per row, harmonizes join-key domains across tables,
-        synthesizes relational + upgrade-hazard canary datasets, and writes
-        `dataspec.json` and `manifest.json` (recording `target_bytes`,
+    -   `datagen_<app_id>_<run_id>_temp.py`: standalone PySpark generator that
+        calibrates on-disk bytes per row, harmonizes join-key domains across
+        tables, synthesizes relational + upgrade-hazard canary datasets, and
+        writes `dataspec.json` and `manifest.json` (recording `target_bytes`,
         `actual_bytes`, `size_ratio`, `rows_written`, and `files_written`).
-    -   `<script>_io_shim_<app_id>_temp.py` (when `--source-script` is given):
-        non-invasive runtime wrapper that redirects `DataFrameReader`,
+    -   `<script>_io_shim_<app_id>_<run_id>_temp.py` (when `--source-script` is
+        given): non-invasive runtime wrapper that redirects `DataFrameReader`,
         `DataFrameWriter`, and `SparkSession.sql` paths to `_temp` locations
         while leaving the working copy's production paths untouched.
 
-Pick a short unique `<run_id>` (for example, `$(date -u +%H%M%S)` plus 4 random
-lowercase hex characters) for this verification run so concurrent runs sharing
-`<target_path>` never collide on GCS staging paths, synthetic inputs, or event
-logs. Stage `datagen_<app_id>_temp.py` and (for PySpark)
-`<script>_io_shim_<app_id>_temp.py` alongside the verification code under
-`<target_path>/upg-verify_<app_id>_<run_id>_temp/`.
+Reuse the mandatory `<run_id>` generated in `SKILL.md` Step 1 across every local
+directory, GCS prefix, and GCP resource name so concurrent runs sharing the same
+workspace or `<target_path>` never collide. Stage
+`datagen_<app_id>_<run_id>_temp.py` and (for PySpark)
+`<script>_io_shim_<app_id>_<run_id>_temp.py` alongside the verification code
+under `<target_path>/upg-verify_<app_id>_<run_id>_temp/`.
 
 --------------------------------------------------------------------------------
 
@@ -102,9 +103,9 @@ Confirm the full verification plan at Checkpoint 2 (`SKILL.md` rule 5), showing
 the synthetic input location, the requested `--scale` (`1mb`–`1tb` or float
 multiplier), and the target Spark version.
 
-Submit `datagen_<app_id>_temp.py` on `<target_version>` (Serverless batch
-`upg-verify-datagen-<run_id>` or the temporary target cluster) to materialize
-all synthetic input tables under
+Submit `datagen_<app_id>_<run_id>_temp.py` on `<target_version>` (Serverless
+batch `upg-verify-datagen-<run_id>` or the temporary target cluster
+`upg-verify-<run_id>`) to materialize all synthetic input tables under
 `<target_path>/synth-input_<app_id>_<run_id>_temp/` (pass `--scale=<SIZE>` such
 as `'--scale=100mb'`, or `--scale=<FLOAT>` such as `'--scale=0.5'` for
 row-multiplier mode):
@@ -112,14 +113,14 @@ row-multiplier mode):
 ```bash
 # Serverless example:
 gcloud dataproc batches submit pyspark \
-    <target_path>/upg-verify_<app_id>_<run_id>_temp/datagen_<app_id>_temp.py \
+    <target_path>/upg-verify_<app_id>_<run_id>_temp/datagen_<app_id>_<run_id>_temp.py \
     --batch=upg-verify-datagen-<run_id> \
     --project=<PROJECT_ID> \
     --region=<REGION> \
     --version=<TARGET_RUNTIME> \
     --subnet=<SUBNET> \
     --ttl=1h \
-    --labels=purpose=upgrade-synth-datagen \
+    --labels=purpose=upgrade-synth-datagen,run-id=<run_id> \
     [--service-account=<SA_EMAIL>] \
     -- '--output-base=<target_path>/synth-input_<app_id>_<run_id>_temp' '--scale=<SCALE>'
 ```
@@ -137,14 +138,16 @@ Run the upgraded workload on `<target_version>` against
 `<target_path>/test-output_<app_id>_<run_id>_temp/` and recording a Spark event
 log under `<target_path>/eventlogs-synth_<app_id>_<run_id>_temp/`:
 
-First, pre-create a `.keep` directory marker for the GCS event-log prefix
-(Serverless `3.0+` / Spark `4.0+` `RollingEventLogFilesWriter` requires
-`spark.eventLog.dir` to exist before `SparkContext` starts):
+First, pre-create a `.keep` directory marker for the GCS event-log prefix inside
+the run-isolated local directory (never a bare `.keep` in the current working
+directory, which collides across concurrent runs; Serverless `3.0+` / Spark
+`4.0+` `RollingEventLogFilesWriter` requires `spark.eventLog.dir` to exist
+before `SparkContext` starts):
 
 ```bash
-python3 -c "open('.keep', 'wb').close()"
-gcloud storage cp .keep <target_path>/eventlogs-synth_<app_id>_<run_id>_temp/.keep
-python3 -c "import os; os.remove('.keep')"
+python3 -c "import os; os.makedirs('synth_<app_id>_<run_id>_temp', exist_ok=True); open('synth_<app_id>_<run_id>_temp/.keep', 'wb').close()"
+gcloud storage cp synth_<app_id>_<run_id>_temp/.keep <target_path>/eventlogs-synth_<app_id>_<run_id>_temp/.keep
+python3 -c "import os; os.remove('synth_<app_id>_<run_id>_temp/.keep')"
 ```
 
 For PySpark jobs using the non-invasive I/O shim, pass the shim as the main
@@ -168,12 +171,15 @@ uv run <skill_dir>/scripts/synthesize_from_event_log.py \
     --event-log=<ORIGINAL_EVENT_LOG_PATH_OR_GS_URI> \
     --compare-synthetic-log=<target_path>/eventlogs-synth_<app_id>_<run_id>_temp \
     --manifest=<target_path>/synth-input_<app_id>_<run_id>_temp/manifest.json \
-    --output-dir=synth_<app_id>_temp \
-    --app-id=<app_id>
+    --output-dir=synth_<app_id>_<run_id>_temp \
+    --app-id=<app_id> \
+    --run-id=<run_id>
 ```
 
-Delete every temporary verification cluster (`upg-verify-*`) immediately after
-execution (`gcloud dataproc clusters delete ... --quiet`). Include the synthetic
-dataset summary (`manifest.json` table counts, sizes, `size_ratio`, and fidelity
-check results if run) in the Step 3 handover report, while ensuring no `_temp`
-paths appear in the delivered production code.
+Delete **only** the temporary verification cluster(s) created for this
+`<run_id>` immediately after execution
+(`gcloud dataproc clusters delete upg-verify-<run_id> ... --quiet`; never
+wildcard-delete `upg-verify-*` clusters belonging to other concurrent runs).
+Include the synthetic dataset summary (`manifest.json` table counts, sizes,
+`size_ratio`, and fidelity check results if run) in the Step 3 handover report,
+while ensuring no `_temp` paths appear in the delivered production code.

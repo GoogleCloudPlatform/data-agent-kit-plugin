@@ -25,12 +25,15 @@ scan schemas, storage formats, filter selectivities, equi-join key alignments,
 aggregation reduction ratios, downstream CAST target types, and output sink
 contracts, and emits:
 
-1. dataspec_<app_id>_temp.json: Calibrated dataset and sink specification.
-2. datagen_<app_id>_temp.py: Standalone PySpark script that synthesizes
-   relational + upgrade-hazard input datasets and writes manifest.json.
-3. <script>_io_shim_<app_id>_temp.py (optional, when --source-script is given):
-   Non-invasive PySpark wrapper that redirects production input/output paths to
-   isolated _temp locations without modifying the user's production code.
+1. dataspec_<app_id>[_<run_id>]_temp.json: Calibrated dataset and sink
+   specification.
+2. datagen_<app_id>[_<run_id>]_temp.py: Standalone PySpark script that
+   synthesizes relational + upgrade-hazard input datasets and writes
+   manifest.json.
+3. <script>_io_shim_<app_id>[_<run_id>]_temp.py (optional, when --source-script
+   is given): Non-invasive PySpark wrapper that redirects production
+   input/output paths to isolated _temp locations without modifying the user's
+   production code.
 
 Exit codes:
   0: Successfully parsed event log and emitted requested artifacts.
@@ -50,6 +53,7 @@ import json
 import math
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -170,10 +174,52 @@ _COND_IN_FILTER_RE = re.compile(
     re.IGNORECASE,
 )
 _EVENT_LOG_SUBPROCESS_TIMEOUT_SECS = 300
+_CLI_RUN_ID_RE = re.compile(r"^[a-z0-9]{1,24}$")
 
 
 class EventLogGateError(Exception):
   """Raised when the mandatory Spark event log is missing or invalid."""
+
+
+def _sanitize_app_id(raw: str) -> str:
+  """Sanitizes an `<app_id>` token to lowercase `[a-z0-9_-]`."""
+  return re.sub(r"[^a-z0-9_-]", "_", (raw or "").strip().lower()) or "spark_app"
+
+
+def sanitize_run_id(raw: str) -> str:
+  """Sanitizes an optional `<run_id>` token to lowercase alphanumeric `[a-z0-9]`."""
+  return re.sub(r"[^a-z0-9]", "", (raw or "").strip().lower())[:24]
+
+
+def _temp_suffix(app_id: str, run_id: str = "") -> str:
+  """Builds `<app_id>[_<run_id>]_temp` suffix for isolated temporary files."""
+  clean_app = _sanitize_app_id(app_id)
+  clean_run = sanitize_run_id(run_id)
+  return f"{clean_app}_{clean_run}_temp" if clean_run else f"{clean_app}_temp"
+
+
+def atomic_write_text(path: str, content: str) -> None:
+  """Atomically writes UTF-8 text via a unique temp file in the target dir."""
+  abs_path = os.path.abspath(path)
+  parent = os.path.dirname(abs_path)
+  os.makedirs(parent, exist_ok=True)
+  tmp_path = os.path.join(
+      parent,
+      f".{os.path.basename(abs_path)}.{os.getpid()}.{secrets.token_hex(4)}.tmp",
+  )
+  created = False
+  try:
+    with open(tmp_path, "x", encoding="utf-8") as fh:
+      created = True
+      fh.write(content)
+    os.replace(tmp_path, abs_path)
+  except BaseException:
+    if created:
+      try:
+        os.remove(tmp_path)
+      except OSError:
+        pass
+    raise
 
 
 def parse_target_size_bytes(raw: str) -> int:
@@ -2417,8 +2463,15 @@ def compare_event_log_fidelity(
 
 def emit_datagen_script(dataspec: Dict[str, Any]) -> str:
   """Emits a standalone PySpark synthetic data generator script."""
+  sanitized_spec = dict(dataspec)
+  if "run_id" in sanitized_spec:
+    clean_run = sanitize_run_id(str(sanitized_spec.get("run_id") or ""))
+    if clean_run:
+      sanitized_spec["run_id"] = clean_run
+    else:
+      sanitized_spec.pop("run_id", None)
   # NOMUTANTS(UOI): JSON indent width is cosmetic; parsed dict is identical.
-  spec_json = json.dumps(dataspec, indent=2, sort_keys=True)
+  spec_json = json.dumps(sanitized_spec, indent=2, sort_keys=True)
   return f'''#!/usr/bin/env python3
 # Copyright 2026 Google LLC
 # Licensed under the Apache License, Version 2.0.
@@ -2438,6 +2491,7 @@ import json
 import math
 import os
 import re
+import uuid
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
@@ -2799,9 +2853,37 @@ def _write_json_uri(spark: SparkSession, uri: str, payload: dict) -> None:
     finally:
       stream.close()
   else:
-    os.makedirs(os.path.dirname(os.path.abspath(uri)), exist_ok=True)
-    with open(uri, "w", encoding="utf-8") as fh:
-      fh.write(text)
+    abs_uri = os.path.abspath(uri)
+    parent = os.path.dirname(abs_uri)
+    os.makedirs(parent, exist_ok=True)
+    tmp_uri = os.path.join(
+        parent,
+        f".{{os.path.basename(abs_uri)}}.{{os.getpid()}}.{{uuid.uuid4().hex[:8]}}.tmp",
+    )
+    created = False
+    try:
+      with open(tmp_uri, "x", encoding="utf-8") as fh:
+        created = True
+        fh.write(text)
+      os.replace(tmp_uri, abs_uri)
+    except BaseException:
+      if created:
+        try:
+          os.remove(tmp_uri)
+        except OSError:
+          pass
+      raise
+
+
+def _resolve_app_name(spec: dict) -> str:
+  run_tag = re.sub(
+      r"[^a-z0-9]", "", str(spec.get("run_id") or "").strip().lower()
+  )[:24]
+  return (
+      f"spark_upgrade_synth_datagen_{{run_tag}}"
+      if run_tag
+      else "spark_upgrade_synth_datagen"
+  )
 
 
 def main() -> None:
@@ -2835,7 +2917,9 @@ def main() -> None:
     if not math.isfinite(row_scale) or row_scale <= 0:
       raise ValueError(f"--scale must be a finite positive number, got {{row_scale}}")
 
-  spark = SparkSession.builder.appName("spark_upgrade_synth_datagen").getOrCreate()
+  app_name = _resolve_app_name(DATASET_SPEC)
+  spark = SparkSession.builder.appName(app_name).getOrCreate()
+  probe_nonce = uuid.uuid4().hex[:8]
   tables_spec = DATASET_SPEC.get("tables") or {{}}
 
   # Phase 1: Determine per-table target byte budgets and calibrated row counts.
@@ -2870,8 +2954,8 @@ def main() -> None:
         # Two-point marginal probe cancels fixed Parquet/ORC header & footer
         # overhead and amortizes dictionary pages on compressed formats.
         n1, n2 = (2048, 18432) if fmt in ("parquet", "orc", "delta", "iceberg") else (256, 2304)
-        p1 = f"{{out_base}}/_calib_probe_{{table_id}}_1"
-        p2 = f"{{out_base}}/_calib_probe_{{table_id}}_2"
+        p1 = f"{{out_base}}/_calib_probe_{{table_id}}_{{probe_nonce}}_1"
+        p2 = f"{{out_base}}/_calib_probe_{{table_id}}_{{probe_nonce}}_2"
         try:
           df1 = spark.range(0, n1, 1, 1).select(*[
               _build_col_expr(f["name"], f["type"], t_spec, n2, include_hazards, initial_domains).alias(f["name"])
@@ -3594,7 +3678,20 @@ def _build_arg_parser() -> argparse.ArgumentParser:
   parser.add_argument(
       "--app-id",
       default="spark_app",
-      help="Sanitized <app_id> used to name generated *_<app_id>_temp files.",
+      help=(
+          "Sanitized <app_id> used to name generated"
+          " *_<app_id>[_<run_id>]_temp files."
+      ),
+  )
+  parser.add_argument(
+      "--run-id",
+      default="",
+      help=(
+          "Optional unique lowercase alphanumeric <run_id> (1-24 ASCII"
+          " [a-z0-9] chars) appended before _temp in generated filenames (e.g."
+          " dataspec_<app_id>_<run_id>_temp.json) so concurrent upgrade runs"
+          " never collide."
+      ),
   )
   parser.add_argument(
       "--scale",
@@ -3624,7 +3721,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
       default="",
       help=(
           "Optional local PySpark script path; when given, also emits a "
-          "non-invasive <script>_io_shim_<app_id>_temp.py wrapper."
+          "non-invasive <script>_io_shim_<app_id>[_<run_id>]_temp.py wrapper."
       ),
   )
   parser.add_argument(
@@ -3670,6 +3767,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
   except SystemExit as exc:
     return int(exc.code) if isinstance(exc.code, int) else 2
 
+  clean_run_id = ""
+  if args.run_id:
+    candidate_run_id = args.run_id.strip().lower()
+    if not _CLI_RUN_ID_RE.fullmatch(candidate_run_id):
+      print(
+          f"ERROR: --run-id={args.run_id!r} must be 1-24 ASCII alphanumeric"
+          " characters ([a-z0-9]).",
+          file=sys.stderr,
+      )
+      return 2
+    clean_run_id = candidate_run_id
+
   try:
     profile = parse_event_log(args.event_log)
     if not profile.get("tables"):
@@ -3682,11 +3791,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
       manifest = _read_json_optional(args.manifest)
       fidelity = compare_event_log_fidelity(profile, syn_profile, manifest)
       os.makedirs(args.output_dir, exist_ok=True)
-      app_id = re.sub(r"[^a-z0-9_-]", "_", args.app_id.lower()) or "spark_app"
-      fid_path = os.path.join(args.output_dir, f"fidelity_{app_id}_temp.json")
-      with open(fid_path, "w", encoding="utf-8") as fh:
-        # NOMUTANTS(UOI): JSON indent width is cosmetic; output is identical.
-        json.dump(fidelity, fh, indent=2, sort_keys=True)
+      suffix = _temp_suffix(args.app_id, clean_run_id)
+      if clean_run_id:
+        fidelity["run_id"] = clean_run_id
+      fid_path = os.path.join(args.output_dir, f"fidelity_{suffix}.json")
+      # NOMUTANTS(UOI): JSON indent width is cosmetic; output is identical.
+      atomic_write_text(
+          fid_path, json.dumps(fidelity, indent=2, sort_keys=True)
+      )
       fidelity["fidelity_report_path"] = fid_path
       # NOMUTANTS(UOI): JSON indent width is cosmetic; output is identical.
       print(json.dumps(fidelity, indent=2, sort_keys=True))
@@ -3698,31 +3810,29 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         min_rows=args.min_rows,
         include_hazards=not args.no_hazards,
     )
+    if clean_run_id:
+      dataspec["run_id"] = clean_run_id
     if args.source_script:
       _augment_routes_from_source_script(dataspec, args.source_script)
 
     os.makedirs(args.output_dir, exist_ok=True)
-    app_id = re.sub(r"[^a-z0-9_-]", "_", args.app_id.lower()) or "spark_app"
-    dataspec_path = os.path.join(
-        args.output_dir, f"dataspec_{app_id}_temp.json"
-    )
-    datagen_path = os.path.join(args.output_dir, f"datagen_{app_id}_temp.py")
+    suffix = _temp_suffix(args.app_id, clean_run_id)
+    dataspec_path = os.path.join(args.output_dir, f"dataspec_{suffix}.json")
+    datagen_path = os.path.join(args.output_dir, f"datagen_{suffix}.py")
 
-    with open(dataspec_path, "w", encoding="utf-8") as fh:
-      json.dump(dataspec, fh, indent=2, sort_keys=True)
-    with open(datagen_path, "w", encoding="utf-8") as fh:
-      fh.write(emit_datagen_script(dataspec))
+    atomic_write_text(
+        dataspec_path, json.dumps(dataspec, indent=2, sort_keys=True)
+    )
+    atomic_write_text(datagen_path, emit_datagen_script(dataspec))
 
     shim_path: Optional[str] = None
     if args.source_script:
       stem = os.path.splitext(os.path.basename(args.source_script))[0]
-      shim_path = os.path.join(
-          args.output_dir, f"{stem}_io_shim_{app_id}_temp.py"
+      shim_path = os.path.join(args.output_dir, f"{stem}_io_shim_{suffix}.py")
+      atomic_write_text(
+          shim_path,
+          emit_io_shim_script(dataspec, os.path.basename(args.source_script)),
       )
-      with open(shim_path, "w", encoding="utf-8") as fh:
-        fh.write(
-            emit_io_shim_script(dataspec, os.path.basename(args.source_script))
-        )
 
     summary = {
         "status": "READY",
@@ -3738,6 +3848,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "datagen_script_path": datagen_path,
         "io_shim_script_path": shim_path,
     }
+    if clean_run_id:
+      summary["run_id"] = clean_run_id
     print(json.dumps(summary, indent=2, sort_keys=True))
     return 0
   except EventLogGateError as exc:

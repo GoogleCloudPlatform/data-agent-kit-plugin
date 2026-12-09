@@ -53,8 +53,9 @@ Phase B - Minimalist Multi-Axis ("Minimultics") Certification (Checks C1-C10):
     C10: Runtime duration, JVM GC overhead, and disk spill guardrails.
 
 Also supports `--emit-spark-parity-job=<OUT_PY>` to emit a standalone PySpark
-job (`parity_check_<app_id>_temp.py`) for distributed comparison of Parquet,
-ORC, Avro, CSV, JSON, Text, and Delta sinks on Managed Spark Serverless/Cluster.
+job (`parity_check_<app_id>_<run_id>_temp.py`) for distributed comparison of
+Parquet, ORC, Avro, CSV, JSON, Text, and Delta sinks on Managed Spark
+Serverless/Cluster.
 
 Exit codes:
   0: CERTIFIED (all hard gates passed).
@@ -1331,6 +1332,12 @@ def emit_spark_parity_job(dataspec: Dict[str, Any]) -> str:
   resolved_sinks = list(dataspec.get("sinks") or [])
   # NOMUTANTS(UOI): JSON indent width is cosmetic; parsed payload is identical.
   sinks_json = json.dumps(resolved_sinks, indent=2, sort_keys=True)
+  run_id = synth.sanitize_run_id(str(dataspec.get("run_id") or ""))
+  app_name = (
+      f"spark_upgrade_parity_comparator_{run_id}"
+      if run_id
+      else "spark_upgrade_parity_comparator"
+  )
   template = r'''#!/usr/bin/env python3
 # Copyright 2026 Google LLC
 # Licensed under the Apache License, Version 2.0.
@@ -1344,12 +1351,14 @@ import math
 import os
 import re
 from typing import Any, Dict, Optional
+import uuid
 from pyspark.sql import SparkSession
 from pyspark.sql import Window
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
 SINK_SPECS = json.loads(__SINK_SPECS_JSON__)
+PARITY_APP_NAME = __PARITY_APP_NAME__
 FLOAT_ATOL = 1e-12
 FLOAT_RTOL = 1e-6
 DOUBLE_RTOL = 1e-9
@@ -2038,9 +2047,26 @@ def _write_json_uri(spark: SparkSession, uri: str, payload: dict) -> None:
     finally:
       stream.close()
   else:
-    os.makedirs(os.path.dirname(os.path.abspath(uri)), exist_ok=True)
-    with open(uri, "w", encoding="utf-8") as fh:
-      fh.write(text)
+    abs_uri = os.path.abspath(uri)
+    parent = os.path.dirname(abs_uri)
+    os.makedirs(parent, exist_ok=True)
+    tmp_uri = os.path.join(
+        parent,
+        f".{os.path.basename(abs_uri)}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp",
+    )
+    created = False
+    try:
+      with open(tmp_uri, "x", encoding="utf-8") as fh:
+        created = True
+        fh.write(text)
+      os.replace(tmp_uri, abs_uri)
+    except BaseException:
+      if created:
+        try:
+          os.remove(tmp_uri)
+        except OSError:
+          pass
+      raise
 
 
 def main() -> None:
@@ -2050,7 +2076,7 @@ def main() -> None:
   parser.add_argument("--results-uri", required=True)
   args, _ = parser.parse_known_args()
 
-  spark = SparkSession.builder.appName("spark_upgrade_parity_comparator").getOrCreate()
+  spark = SparkSession.builder.appName(PARITY_APP_NAME).getOrCreate()
   b_base = args.baseline_output.rstrip("/")
   t_base = args.target_output.rstrip("/")
   spec_by_id = {str(s.get("sink_id")): s for s in SINK_SPECS}
@@ -2246,7 +2272,15 @@ def main() -> None:
 if __name__ == "__main__":
   main()
 '''
-  return template.replace("__SINK_SPECS_JSON__", repr(sinks_json), 1)
+  replacements = {
+      "__SINK_SPECS_JSON__": repr(sinks_json),
+      "__PARITY_APP_NAME__": repr(app_name),
+  }
+  return re.sub(
+      r"__SINK_SPECS_JSON__|__PARITY_APP_NAME__",
+      lambda m: replacements[m.group(0)],
+      template,
+  )
 
 
 def evaluate_certification(
@@ -2722,8 +2756,9 @@ def _build_arg_parser() -> argparse.ArgumentParser:
       "--dataspec",
       default="",
       help=(
-          "Mandatory path or gs:// URI to dataspec_<app_id>_temp.json emitted"
-          " by synthesize_from_event_log.py."
+          "Mandatory path or gs:// URI to dataspec_<app_id>_<run_id>_temp.json"
+          " (or dataspec_<app_id>_temp.json) emitted by"
+          " synthesize_from_event_log.py."
       ),
   )
   parser.add_argument(
@@ -2820,10 +2855,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
   if args.emit_spark_parity_job:
     out_py = args.emit_spark_parity_job
     try:
-      script_text = emit_spark_parity_job(dataspec=dataspec)
-      os.makedirs(os.path.dirname(os.path.abspath(out_py)), exist_ok=True)
-      with open(out_py, "w", encoding="utf-8") as fh:
-        fh.write(script_text)
+      synth.atomic_write_text(out_py, emit_spark_parity_job(dataspec=dataspec))
     except OSError as exc:
       print(
           f"ERROR writing --emit-spark-parity-job {out_py!r}: {exc}",
@@ -2908,18 +2940,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     md_text = render_markdown_report(scorecard)
 
     if args.report_json:
-      os.makedirs(
-          os.path.dirname(os.path.abspath(args.report_json)), exist_ok=True
+      # NOMUTANTS(UOI): JSON indent width is cosmetic; JSON output matches.
+      synth.atomic_write_text(
+          args.report_json, json.dumps(scorecard, indent=2, sort_keys=True)
       )
-      with open(args.report_json, "w", encoding="utf-8") as fh:
-        # NOMUTANTS(UOI): JSON indent width is cosmetic; JSON output matches.
-        json.dump(scorecard, fh, indent=2, sort_keys=True)
     if args.report_md:
-      os.makedirs(
-          os.path.dirname(os.path.abspath(args.report_md)), exist_ok=True
-      )
-      with open(args.report_md, "w", encoding="utf-8") as fh:
-        fh.write(md_text)
+      synth.atomic_write_text(args.report_md, md_text)
 
     # NOMUTANTS(UOI): JSON indent width is cosmetic; parsed JSON is identical.
     print(json.dumps(scorecard, indent=2, sort_keys=True))

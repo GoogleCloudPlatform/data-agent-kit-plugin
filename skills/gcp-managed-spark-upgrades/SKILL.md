@@ -54,8 +54,22 @@ the analysis references and labeled sections of the other references.
     stem (`.py`, main JAR or main class simple name, `.sql`, or Job/Batch ID if
     inline) with characters outside `a-z`, `0-9`, `_`, `-` replaced by `_` (e.g.
     `daily_orders`, `order-metrics-app`, `monthly_rollup`).
+-   **`<run_id>`**: Unique 12-character lowercase alphanumeric per-run ID
+    (`HHMMSS` UTC + 6 random hex chars, e.g. `142305a3f91c`), generated **once
+    at the start of Step 1** before creating any local, GCS, or GCP artifact so
+    concurrent runs never collide:
+
+    ```bash
+    python3 -c "import datetime, secrets; print(datetime.datetime.now(datetime.timezone.utc).strftime('%H%M%S') + secrets.token_hex(3))"
+    ```
+
+    On Step 2.3 retries (up to 3 retries after the initial run), append
+    `-r<attempt>` (`-r2`, `-r3`, `-r4`) to GCP cluster or batch IDs and
+    `_r<attempt>` (`_r2`, `_r3`, `_r4`) to retried output/event-log GCS
+    prefixes.
 -   **`<target_path>`**: Target GCS path (`gs://<TARGET_BUCKET>/<prefix>`) for
-    final code, report, and staged temporary verification artifacts.
+    run-scoped final deliverables (`<target_path>/<app_id>_<run_id>/`) and
+    staged temporary verification artifacts.
 -   **Build checks**: Local checks against target language/Spark/Scala versions
     (defined in each job type's reference).
 -   **Verification run**: Optional Step 2 GCP run using existing test inputs or
@@ -82,16 +96,21 @@ the analysis references and labeled sections of the other references.
     source object or touch production inputs/outputs, ask for another Target GCS
     path first.
 4.  **Isolate verification output.** Never write verification outputs to
-    production destinations. Redirect outputs to
-    `<target_path>/test-output_<app_id>_temp/` (or for pre/post validation:
-    `synth-input_<app_id>_temp/`, `out-source_<app_id>_temp/`,
-    `out-target_<app_id>_temp/`, with optional `_<run_id>` before `_temp`) via
-    args/variables/properties when accepted; otherwise submit an I/O shim
-    (`<script>_io_shim_<app_id>_temp.py`) or a redirected copy named
-    `<name>_<app_id>_temp` (`.py`, `.jar`, `.sql`). For non-storage targets
-    (BigQuery/Hive), ask for a test destination or redirect to isolated Parquet
-    sinks during parity validation. Keep temporary paths out of the delivered
-    working copy.
+    production destinations. Always redirect outputs to `<run_id>`-scoped paths
+    under `<target_path>`: `<target_path>/test-output_<app_id>_<run_id>_temp/`
+    (or for pre/post validation: `synth-input_<app_id>_<run_id>_temp/`,
+    `out-source_<app_id>_<run_id>_temp/`, `out-target_<app_id>_<run_id>_temp/`)
+    via args/variables/properties when accepted; otherwise submit an I/O shim
+    (`<script>_io_shim_<app_id>_<run_id>_temp.py`) or a redirected copy named
+    `<name>_<app_id>_<run_id>_temp` (`.py`, `.jar`, `.sql`). Override inherited
+    write-path Spark properties (`spark.eventLog.dir`,
+    `spark.sql.warehouse.dir`, `spark.sql.streaming.checkpointLocation`,
+    `spark.hadoop.fs.gs.temp.dir`) to `<run_id>`-scoped `_temp` prefixes (or
+    strip `spark.eventLog.dir` when event logging is unneeded). For non-storage
+    targets (BigQuery/Hive/catalogs), ask for a test destination and namespace
+    temporary tables with `_<run_id>_temp` (or redirect to isolated Parquet
+    sinks during parity validation), never dropping shared tables. Keep
+    temporary paths out of the delivered working copy.
 5.  **Approvals.** Two checkpoints require approval: applying code changes
     (before Step 1.6) and running paid GCP verification (Step 2.1). A checkpoint
     is approved if the user explicitly requested that action (e.g. "upgrade the
@@ -103,10 +122,14 @@ the analysis references and labeled sections of the other references.
     verification config. With auto-approval, apply changes and run valid Step 2
     configs (retries included) without waiting. Auto-approval never relaxes
     input gates, rule 4, or analysis-only scope.
-6.  **Temporary names.** Name every local or GCS temp file/directory
-    `<name>_<app_id>_temp` (or `<name>_<app_id>_<run_id>_temp`; nested files
-    need no extra suffix). Name temporary GCP clusters/batches
-    `upg-verify-<unique-id>` (lowercase letters, digits, hyphens).
+6.  **Temporary names and concurrency isolation.** Every local or GCS temp
+    file/directory MUST include both `<app_id>` and `<run_id>`:
+    `<name>_<app_id>_<run_id>_temp` (nested files need no extra suffix). Name
+    temporary GCP clusters/batches `upg-verify-<run_id>` (or
+    `upg-verify-<role>-<run_id>`, plus `-r<attempt>` on retries; lowercase
+    letters, digits, hyphens) and attach `--labels=...,run-id=<run_id>`. Cleanup
+    MUST delete or cancel **only** resources and local temp directories matching
+    this run's `<run_id>`—never wildcard-delete `upg-verify-*` or `*_temp`.
 7.  **One token per flag.** Write long options taking values as `--flag=value`
     (e.g. `--version=2.2`) so wrappers never misread standalone `--version`.
 
@@ -201,23 +224,25 @@ pre/post parity validation.
         `Source version` must be supplied and pass deployment validation checks
         (skip `gcloud` checks if instructed not to run `gcloud`); stop and ask
         if any required input is missing/inaccessible.
-3.  **Get a local working copy** (rule 3).
+3.  **Get a local working copy** (rules 3, 6). Generate `<run_id>` first before
+    creating any local directory or GCS artifact.
 
-    -   **Local path:** Confirm it exists. Create a working branch if inside a
-        Git repo (outside evaluation/staging workspaces). In Step 1.6, apply
-        fixes directly to the user-specified local file (keeping production
-        paths intact).
+    -   **Local path:** Confirm it exists. Create a run-scoped working branch
+        `spark-upgrade-<target_version>-<run_id>` if inside a Git repo (outside
+        evaluation/staging workspaces). In Step 1.6, apply fixes directly to the
+        user-specified local file (keeping production paths intact).
     -   **GCS path:** Download the main file and all referenced code/auxiliary
         files (`pythonFileUris`, `fileUris`, `archiveUris`, `mainJarFileUri`,
         `jarFileUris`, `queryFileUri`—or save inline `queryList.queries` to
-        `src_<app_id>_temp/<app_id>.sql`) into `src_<app_id>_temp/` with
-        `gcloud storage cp -r`; carry `fileUris` to Step 2.
+        `src_<app_id>_<run_id>_temp/<app_id>.sql`) into
+        `src_<app_id>_<run_id>_temp/` with `gcloud storage cp -r`; carry
+        `fileUris` to Step 2.
     -   **Git URL:** Clone, check out `<REF>`, and create the working branch:
 
         ```bash
-        git clone <REPO_URL> <repo_name>_<app_id>_temp
-        git -C <repo_name>_<app_id>_temp checkout <REF>
-        git -C <repo_name>_<app_id>_temp checkout -b spark-upgrade-<target_version>
+        git clone <REPO_URL> <repo_name>_<app_id>_<run_id>_temp
+        git -C <repo_name>_<app_id>_<run_id>_temp checkout <REF>
+        git -C <repo_name>_<app_id>_<run_id>_temp checkout -b spark-upgrade-<target_version>-<run_id>
         ```
     -   Confirm source files and dependency manifests are present; if Git and
         GCS copies both exist and differ, ask which is authoritative.
@@ -298,7 +323,10 @@ Run only when requested, accepted in Step 1.6, or auto-approved (rule 5).
     for class-loading/linkage, Java version, duplicate connector, SQL/Catalyst,
     serialization, Python import, GPU/RAPIDS, or parity regressions (see
     `V-Val 3` in [upgrade_validation.md](references/upgrade_validation.md)).
-    Fix, rebuild, and retry with a new job/batch ID (max 3 retries).
+    Fix, rebuild, and retry with an attempt-suffixed cluster/batch ID (`-r2`,
+    `-r3`, `-r4`) and fresh attempt-suffixed output and event-log GCS prefixes
+    (`_r2_temp`, `_r3_temp`, `_r4_temp`) so failed-attempt artifacts never
+    pollute retries (up to 3 retries after the initial run).
 4.  **Clean up** per the verification reference.
 
 ### Step 3: Handover (mandatory)
@@ -306,37 +334,47 @@ Run only when requested, accepted in Step 1.6, or auto-approved (rule 5).
 1.  **Confirm production paths are untouched.** Diff original vs. final code:
     compatibility changes only, no `_temp` paths or test-only logic.
 2.  **Write the report**
-    (`<app_id>_<source_version>_<target_version>_spark_upgrade_report.md`,
-    secrets redacted) covering: inputs and their sources; source/target version
-    and component deltas plus assumptions; `file:line` findings/changes and any
-    legacy flags; Spark migration guides checked (or not checked); build-check
-    results ("not run" + reason if skipped); verification results ("not run",
-    `manifest.json` sizes, and full `G0.1`–`G0.4`/`C1`–`C10` parity scorecard if
-    run); recommended production config and deployment steps; and any remaining
-    `_temp` resources.
-3.  **Deliver** to Target GCS path (`gcloud storage cp`): final code preserving
-    relative layout (PySpark main + deps; Scala/Java source + build files +
-    clean-named release JAR when build passed—see
+    (`<app_id>_<source_version>_<target_version>_<run_id>_spark_upgrade_report.md`,
+    secrets redacted) covering: `<run_id>` and final delivery URI; inputs and
+    their sources; source/target version and component deltas plus assumptions;
+    `file:line` findings/changes and any legacy flags; Spark migration guides
+    checked (or not checked); build-check results ("not run" + reason if
+    skipped); verification results ("not run", `manifest.json` sizes, and full
+    `G0.1`–`G0.4`/`C1`–`C10` parity scorecard if run); recommended production
+    config and deployment steps; and any remaining `_temp` resources for this
+    `<run_id>`.
+3.  **Deliver** to a run-isolated prefix under Target GCS path
+    (`<target_path>/<app_id>_<run_id>/`, via `gcloud storage cp`): final code
+    preserving relative layout (PySpark main + deps; Scala/Java source + build
+    files + clean-named release JAR from `dist_<app_id>_<run_id>_temp/` when
+    build passed—see
     [jvm_build_reference.md](references/jvm_build_reference.md#6-verification-and-handover);
-    Spark SQL `.sql` + rebuilt UDF/SerDe JARs) and the report. Delete
-    `migration_notes_<app_id>_temp/` after writing the report; keep
-    `src_<app_id>_temp/` (or local files), `synth_<app_id>_temp/` (if created),
-    and the local report unless asked to delete. For analysis-only, upload only
-    the report. For Git sources, leave changes on
-    `spark-upgrade-<target_version>` (don't push unless asked) and name the
-    branch in the report.
+    Spark SQL `.sql` + rebuilt UDF/SerDe JARs) and the report—you MUST NOT
+    upload any `*_temp*` verification files or directories (such as
+    `verify_<app_id>_<run_id>_temp/` or `*_temp.*` artifacts) to
+    `<target_path>/<app_id>_<run_id>/`. Delete only this run's
+    `migration_notes_<app_id>_<run_id>_temp/` after writing the report; keep
+    `src_<app_id>_<run_id>_temp/` (or local files),
+    `verify_<app_id>_<run_id>_temp/` (if created),
+    `synth_<app_id>_<run_id>_temp/` (if created), `dist_<app_id>_<run_id>_temp/`
+    (if created), and the local report unless asked to delete. For
+    analysis-only, upload only the report. For Git sources, leave changes on
+    `spark-upgrade-<target_version>-<run_id>` (don't push unless asked) and name
+    the branch in the report.
 
 ## Definition of Done
 
 -   [ ] **Inputs:** Scope gate passed; Step 1 inputs supplied/discovered,
-    checked, and recorded with sources.
+    checked, and recorded with sources, and `<run_id>` generated.
 -   [ ] **Upgrade** *(unless analysis-only)*: Compatibility-only edits applied;
     target build checks pass (or reported "not run" with reason).
 -   [ ] **Verification** *(if Step 2 ran)*: Ran on target (pinned full image on
-    clusters) with isolated inputs/outputs, `CERTIFIED` if parity validation
-    ran, temporary clusters deleted, no active verification batches.
+    clusters) with `<run_id>`-isolated inputs/outputs/properties, `CERTIFIED` if
+    parity validation ran, temporary clusters for this `<run_id>` deleted, no
+    active verification batches for this `<run_id>`.
 -   [ ] **Handover:** Diff confirms production paths untouched; report (and
-    final code, unless analysis-only) uploaded to Target GCS path.
+    final code, unless analysis-only) uploaded to
+    `<target_path>/<app_id>_<run_id>/`.
 
 ## IAM Requirements
 
