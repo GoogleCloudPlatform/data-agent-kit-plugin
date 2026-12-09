@@ -1,6 +1,6 @@
 <!-- disableFinding(LINE_OVER_80) -->
 
-# OKF v0.2 Output Contract (`references/kc_constructs/output_contract.md`)
+# OKF v0.3 Output Contract (`references/kc_constructs/output_contract.md`)
 
 Use these exact templates when creating or editing files under `bundle/`.
 
@@ -10,16 +10,20 @@ Every concept file lives directly at `bundle/<entry-id>.md` (`kcmd` maps
 using `catalog.yaml` — never prefix `bundle/` paths with
 `<CS_ID>/<PROJECT>/<LOCATION>/`).
 
--   **Bundle-root `bundle/index.md` (OKF v0.2 §8, §12):**
+-   **Bundle-root `bundle/index.md` (OKF v0.3 §8, §12):**
     `kcmd init --format okf` scaffolds `bundle/index.md`. When
     `bundle/agents.md` exists, `kcmd` automatically skips an untyped
-    `bundle/index.md`. You may either keep `bundle/index.md` untyped (index
-    files carry no frontmatter except an optional bundle-root
-    `okf_version: "0.2"` — **never** `type:` or `extra:`) or remove an empty
-    stub `bundle/index.md` if unused.
--   **Markdown links (OKF v0.2 §6):** Both root-relative `/path.md` (resolved
-    from `bundle/`) and file-relative `./rel.md` / `../rel.md` links are valid
-    in OKF v0.2.
+    `bundle/index.md`. You may either keep `bundle/index.md` untyped (bundle
+    metadata only: optional `okf_version: "0.3"` or `"0.2"`, `title`,
+    `description`, `license`, `x-*` extension keys — **never** `type:` or
+    `extra:`) or remove an empty stub `bundle/index.md` if unused.
+-   **Cross-references in `overview` bodies:** Do **not** author root-relative
+    (`/documents/...md`, `/assets/...md`) or file-relative (`./...md`,
+    `../...md`) Markdown hyperlinks in `overview` prose or Contents tables,
+    because Knowledge Catalog Studio does not rewrite local `.md` hrefs and
+    renders them as broken 404 links. Reference related entries by plain title
+    and backticked entry ID (for example ``Data Assets (`assets`)``), and
+    connect them with structured `EntryLinks` in `bundle/_links.yaml`.
 
 --------------------------------------------------------------------------------
 
@@ -46,8 +50,8 @@ cardinality, e.g. "`<table_a>.<fk>` → `<table_b>.<pk>`, many-to-one").>
 
 | Entry | Summary |
 | :--- | :--- |
-| [Data Assets](/assets.md) | Curated source containers (datasets, databases) and table context documents |
-| [Business Documents & Concepts](/documents.md) | Authoritative metric definitions, policies, and domain rules |
+| Data Assets (`assets`) | Curated source containers (datasets, databases) and table context documents |
+| Business Documents & Concepts (`documents`) | Authoritative metric definitions, policies, and domain rules |
 ```
 
 > The Summary cells in these index templates are examples: write one line on
@@ -84,8 +88,8 @@ Templates show BigQuery. For another engine, swap
 > **Documents-only / policy-only context sets (zero tables):** When a context
 > set is built purely from policy or domain documents with no database tables,
 > omit `bundle/assets.md` and `bundle/assets/` altogether; author only
-> `bundle/agents.md` (linking only
-> `[Business Documents & Concepts](/documents.md)`), `bundle/documents.md`
+> `bundle/agents.md` (listing only
+> ``Business Documents & Concepts (`documents`)``), `bundle/documents.md`
 > (`extra.resource.parent: agents`), the document pages under
 > `bundle/documents/`, and `bundle/_links.yaml` (`related` links from `agents`
 > to `documents` and from `documents` to each document page).
@@ -105,7 +109,7 @@ extra:
 
 | Entry | Summary |
 | :--- | :--- |
-| [<bq_project>.<dataset>](/assets/bigquery/<bq_project>/<dataset>.md) | Dataset `<bq_project>.<dataset>` |
+| `<bq_project>.<dataset>` (`assets/bigquery/<bq_project>/<dataset>`) | Dataset `<bq_project>.<dataset>` |
 ```
 
 ### `bundle/assets/bigquery/<bq_project>/<dataset>.md` (Entry ID: `assets/bigquery/<bq_project>/<dataset>`, `extra.resource.parent: assets`)
@@ -123,7 +127,7 @@ extra:
 
 | Entry | Summary |
 | :--- | :--- |
-| [<table>](/assets/bigquery/<bq_project>/<dataset>/<table>.md) | <1-line grain and purpose of table> |
+| `<table>` (`assets/bigquery/<bq_project>/<dataset>/<table>`) | <1-line grain and purpose of table> |
 ```
 
 ### `bundle/documents.md` (Entry ID: `documents`, `extra.resource.parent: agents`)
@@ -141,7 +145,7 @@ extra:
 
 | Entry | Summary |
 | :--- | :--- |
-| [<Concept Title>](/documents/<slug>.md) | <1-line summary of the concept or policy> |
+| <Concept Title> (`documents/<slug>`) | <1-line summary of the concept or policy> |
 ```
 
 *(If you group concepts under `documents/concepts/<slug>.md`, also create the
@@ -163,7 +167,7 @@ resource: "projects/<BQ_PROJECT>/locations/<bq_location>/entryGroups/@bigquery/e
 tags:
   - bigquery                                # the table's engine
   - table-context
-sources:                                    # OKF v0.2 provenance (§5.1): add or update it when the page's content comes from named files/URLs
+sources:                                    # OKF v0.3/v0.2 provenance (§5.1): add or update it when the page's content comes from named files/URLs
   - id: <source-slug>
     resource: <URL, /bundle-path, or scope descriptor>
     title: "<Source Title>"
@@ -190,30 +194,45 @@ extra:
 
 ## Key Columns & Business Semantics
 
+*(Delta-only: include only columns with grounded business semantics, rules, durable enum/status
+values, or caveats beyond the physical schema. Omit undocumented pass-through columns; omit this
+section if no column adds semantics beyond DDL.)*
+
 | Column | Type | Business Meaning & Rules |
 | :--- | :--- | :--- |
 | `<col_1>` | `<TYPE>` | <The column's catalog/schema description copied verbatim, or what a user doc says about it> |
-| `<col_2>` | `<TYPE>` | No description in source. |
-| `<col_3>` | `<TYPE>` | No description in source. Observed values (aggregate query): `a`, `b`. |
+| `<col_2>` | `<TYPE>` | Observed durable enum values (aggregate query): `a`, `b`. <Cited rule or caveat if any.> |
 
 ## Join Relationships
-- <Joins to [`<other_table>`](/assets/bigquery/<bq_project>/<dataset>/<other_table>.md) on
-  `<table>.<fk> = <other_table>.<pk>` (<cardinality>). Only between tables in this context set, and
-  only when a description, document, or query you ran establishes the keys; otherwise omit.>
+- <Delta-only: a join is "declared" only when the schema you read (`references/source_engines.md`)
+  shows it as a foreign-key constraint on the table. Skip a declared join you have nothing to add
+  to. Keep a join to `<other_table>` (`assets/bigquery/<bq_project>/<dataset>/<other_table>`) when
+  no declared key covers it (most BigQuery tables declare none) and query history or docs ground
+  it, or when it carries non-obvious business semantics (cardinality caveats, LEFT vs INNER join
+  guidance, filter prerequisites, composite/polymorphic keys). Omit this section only when no
+  join remains.>
 
 ## Querying Rules & Caveats
 - <Only filters, partition pruning columns, soft-delete flags, or NULL handling that a source states
   (cite it, e.g. via `[^<source-slug>]` footnote or inline doc section). Omit this section if no source states any.>
-- **Related Concepts:** [`<Concept Title>`](/documents/<slug>.md)
+- **Related Concepts:** <Concept Title> (`documents/<slug>`)
 ```
 
-> Copy real column descriptions verbatim. For every column with no description
-> in the schema and no definition in a user doc, write
-> `No description in source.` (optionally followed by values observed from an
-> aggregate query you ran, or a quoted, cited formula or filter where a doc uses
-> the column without defining it). Never paraphrase a column name into a meaning
-> (never `"The <qualifier> of the <noun>"` for a column named
-> `<noun>_<qualifier>`).
+> **Delta-only Table Context:** The physical schema and Knowledge Catalog
+> structured graph already capture column lists, types, and declared foreign
+> keys (the table's constraints in the schema read; a join with no declared key
+> exists nowhere else, so it stays on the page). Copy real column descriptions
+> verbatim, and omit undocumented pass-through columns instead of filling tables
+> with `No description in source.` rows (write `No description in source.` only
+> if the user explicitly asks for a full column inventory). For columns with
+> durable aggregate findings (such as enum/status value sets) or a quoted, cited
+> doc formula/filter, include only those columns — never write ephemeral
+> per-category row counts or small-sample null trivia. Never paraphrase a column
+> name into a meaning (never `"The <qualifier> of the <noun>"` for a column
+> named `<noun>_<qualifier>`). When the user asks to draft or enrich
+> undocumented content (descriptions, rules, joins, or concepts), follow
+> Proposal Mode in `SKILL.md` §1 and write proposed items only after user
+> confirmation.
 
 ### SQL queries (`dataplex-types.global.queries` aspect)
 
@@ -249,12 +268,15 @@ Entry ID: `documents/<slug>`, `documents/concepts/<slug>` (with
 (with `extra.resource.parent: documents/learnings`). Use `type: Knowledge Base`
 (or `type: Concept` / `type: Learning`).
 
-Optional OKF v0.2 provenance, trust, and lifecycle keys (`sources` with required
-`resource` per item, `usage_window`, `generated: { by, at }`,
-`verified: [{ by, at }]` or `{ by, at }`, `status: draft | stable | deprecated`,
-and an ISO 8601 `stale_after` carrying an explicit UTC offset like `...Z` when
-known) may appear in frontmatter; preserve all existing keys when editing or
-importing, including unknown or extension keys verbatim (OKF v0.2 §4.1).
+Optional OKF v0.3/v0.2 provenance, trust, and lifecycle keys (`sources` with
+required `resource` per item, `usage_window`, `generated: { by, at }`,
+`verified: [{ by, at }]` or `{ by, at }` where only
+`verified[].at >= generated.at` is current,
+`status: draft | stable | deprecated`, optional `superseded_by` path when
+`status: deprecated`, and an RFC 3339 `stale_after` with explicit UTC offset
+like `...Z` when known) may appear in frontmatter; preserve all existing keys
+when editing or importing, including unknown and `x-*` extension keys verbatim
+(OKF v0.3 §4.1).
 
 ```markdown
 ---
@@ -263,7 +285,7 @@ title: "<Concept or Metric Name>"
 description: "<Concise 1-sentence definition>"
 tags:
   - concept
-sources:                                    # optional OKF v0.2 provenance (§5.1)
+sources:                                    # optional OKF v0.3/v0.2 provenance (§5.1)
   - id: <source-slug>
     resource: <URL, /bundle-path, or scope descriptor>
     title: "<Source Title>"
@@ -278,7 +300,7 @@ extra:
 
 ## Calculation / SQL Rule
 - **Formula / Filter:** `<exact SQL expression or filter condition>`
-- **Governing Tables:** [`<bq_project>.<dataset>.<table>`](/assets/bigquery/<bq_project>/<dataset>/<table>.md)
+- **Governing Tables:** `<bq_project>.<dataset>.<table>` (`assets/bigquery/<bq_project>/<dataset>/<table>`)
 
 ## Edge Cases & Exclusions
 - <Specific inclusions/exclusions from the SOP or metric spec.>
@@ -301,7 +323,7 @@ extra:
     ripple fix in the plan (`SUBSKILL.md`, "Pages you didn't write"); when
     editing one in place, update only the affected SQL or text and keep its
     existing `type:` and aspect structure intact.
--   **Imported OKF `type: Attested Computation` concepts (OKF v0.2 §10):**
+-   **Imported OKF `type: Attested Computation` concepts (OKF v0.3/v0.2 §10):**
     Follow `SUBSKILL.md` §2 (place concrete SQL in the main table page's
     `queries` aspect when fitting the progressive-disclosure layout, or preserve
     the `Attested Computation` pages and assets intact when keeping the user's

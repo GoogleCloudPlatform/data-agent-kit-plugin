@@ -39,17 +39,17 @@ of rules in the subsections in this file.
     -   [Pre-aggregate join inputs before joining](#pre-aggregate-join-inputs-before-joining)
         (Lines 519-595)
 -   [SQL optimization rules for reducing amount of data](#sql-optimization-rules-for-reducing-amount-of-data)
-    (Lines 597-1011)
+    (Lines 597-1023)
     -   [Replace `SELECT *` with a specific column list](#replace-select-with-a-specific-column-list)
         (Lines 599-636)
     -   [Check the query filters on the partitioned column](#check-the-query-filters-on-the-partitioned-column)
-        (Lines 638-861)
+        (Lines 638-867)
         -   [Fetching table schemas from BigQuery](#fetching-table-schemas-from-bigquery)
             (Lines 804-832)
         -   [Validating a rewrite with a dry run](#validating-a-rewrite-with-a-dry-run)
-            (Lines 834-861)
+            (Lines 834-867)
     -   [Prune target partitions in MERGE statements](#prune-target-partitions-in-merge-statements)
-        (Lines 863-1011)
+        (Lines 869-1023)
 
 ## SQL optimization rules for reducing slot-time
 
@@ -849,9 +849,15 @@ around table names as command substitution. In PowerShell, which doesn't support
 
 A dry run validates SQL syntax and returns the deterministic
 `totalBytesProcessed` estimate after partition pruning and column pruning
-without running the query or incurring compute charges. Note that block-pruning
-savings from clustered columns are determined dynamically during execution and
-are not reflected in the dry-run upper bound.
+without running the query or incurring compute charges. Dry runs on tables with
+row-level security or on federated external tables report `0` bytes (or omit the
+byte estimate); don't treat that as zero scan cost or as pruning savings. Note
+that block-pruning savings from clustered columns are determined dynamically
+during execution and are not reflected in the dry-run upper bound. Dry-running a
+DML statement such as `MERGE` requires `bigquery.tables.updateData`
+(`roles/bigquery.dataEditor`) on the target table in addition to read access on
+referenced tables (`roles/bigquery.dataViewer` alone fails with
+`Access Denied`).
 
 Dry runs don't support `CREATE TEMP TABLE`, stop at `IF`, `FOR`, and `WHILE`
 statements, and can't evaluate the runtime value of variables in a partition
@@ -946,16 +952,20 @@ conditions before you suggest it:
     -   If the statement also has a `WHEN NOT MATCHED` clause, BigQuery usually
         runs a full outer join, which cannot be pruned. If the
         `WHEN NOT MATCHED BY SOURCE` clause deletes, no `WHEN` clause has a
-        filter, `WHEN MATCHED` doesn't delete or read target columns, and the
-        source holds every row for the window (for example, a full reload of
-        recent partitions), rewrite the statement as a replace with a literal
-        `ON FALSE` merge condition, which avoids the join. Otherwise (for
-        example, when `WHEN NOT MATCHED BY SOURCE` marks missing rows inactive),
-        don't use the replace: it would delete, overwrite, or reinsert rows that
-        should stay as they are. Tell the user the full outer join can't be
-        pruned. For the replace, filter both the insert and the delete by the
-        intended refresh window (query parameters or `DECLARE`d variables set
-        once from an expression such as
+        filter, `WHEN MATCHED` doesn't delete or read target columns, the source
+        holds every row for the window (for example, a full reload of recent
+        partitions), and keys don't move across the window boundary, rewrite the
+        statement as a replace with a literal `ON FALSE` merge condition, which
+        avoids the join. Otherwise (for example, when
+        `WHEN NOT MATCHED BY SOURCE` marks missing rows inactive, or when the
+        match key omits the partitioned column and late corrections move a key's
+        partition value from outside the window into it), don't use the replace:
+        it would delete, overwrite, or reinsert rows that should stay as they
+        are, or insert duplicate rows for keys that moved into the window
+        instead of updating the old rows. Tell the user the full outer join
+        can't be pruned. For the replace, filter both the insert and the delete
+        by the intended refresh window (query parameters or `DECLARE`d variables
+        set once from an expression such as
         `DATE_SUB(CURRENT_DATE(), INTERVAL 2 DAY)`), not by the source's `MIN`
         and `MAX`: if the first or last day of the window has no source rows, a
         source-derived range would leave that day's stale rows behind. Add the
@@ -991,9 +1001,11 @@ conditions before you suggest it:
         the rewrite touches only the window. The rewrite deletes and reinserts
         every row in the window, so columns that only the target has get their
         default value, a new identity value, or `NULL`; columns that the
-        original `UPDATE` didn't set take the source's values; and duplicate
-        source keys that match an existing row are inserted instead of failing
-        the statement.
+        original `UPDATE` didn't set take the source's values; duplicate source
+        keys that match an existing row are inserted instead of failing the
+        statement; and if the match key omits the partitioned column and a late
+        correction moves a key's partition value from outside the window into
+        it, the rewrite inserts a duplicate row instead of updating the old one.
 
 For the source table, if it is a staging or delta table meant to be read in
 full, don't ask for a filter condition on it. If the source is a large

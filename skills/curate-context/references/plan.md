@@ -92,16 +92,16 @@ Inspect what the user gave you:
     `.yaml`, or `.txt` files the user referenced (or that sit in the working
     directory).
 
-    -   If the workspace already has an OKF v0.2 bundle (any folder the user
-        points at, or any folder holding `.md` pages with `type:` frontmatter,
-        an `index.md`, or a `_links.yaml`, whatever its name) that needs to be
-        imported into a context set, read every file in it AND inspect any
-        schema/source files the user provided (or read each table's schema per
-        `references/source_engines.md`) so your plan accounts for every concept,
-        table, column, and SQL query. The plan must:
-        -   Map each bundle file to its entry and preserve upstream OKF v0.2
-            provenance, trust, lifecycle, and extension frontmatter keys plus
-            body caveats / `[^id]` footnotes verbatim (see
+    -   If the workspace already has an OKF v0.3/v0.2 bundle (any folder the
+        user points at, or any folder holding `.md` pages with `type:`
+        frontmatter, an `index.md`, or a `_links.yaml`, whatever its name) that
+        needs to be imported into a context set, read every file in it AND
+        inspect any schema/source files the user provided (or read each table's
+        schema per `references/source_engines.md`) so your plan accounts for
+        every concept, table, column, and SQL query. The plan must:
+        -   Map each bundle file to its entry and preserve upstream OKF
+            v0.3/v0.2 provenance, trust, lifecycle, and extension frontmatter
+            keys plus body caveats / `[^id]` footnotes verbatim (see
             `references/kc_constructs/SUBSKILL.md` §2 for how SQL pages,
             `Attested Computation` pages, and upstream frontmatter are handled).
         -   Say that the import works on the user's folder in place (one copy by
@@ -223,9 +223,11 @@ existing `bundle/` entries):
 Keep the plan concise: counts and **one line per item** (table, page, query,
 link). Do **not** paste full schemas, full SQL, or whole pages into the plan;
 list sample queries with a count and a one-line description of what each
-computes. **Write strictly in plain product language (`SKILL.md` §5):** always
-refer to the product as **Knowledge Catalog** (never **Dataplex**), show names,
-titles, and paths, and never include raw CLI commands, flags, or
+computes. The one exception is the **Proposed drafts for review** block: show
+each draft in full (its wording or starter SQL), because approving the plan
+confirms it. **Write strictly in plain product language (`SKILL.md` §5):**
+always refer to the product as **Knowledge Catalog** (never **Dataplex**), show
+names, titles, and paths, and never include raw CLI commands, flags, or
 `<PROJECT>.<LOCATION>.<CONTEXT_SET_ID>` placeholders in the plan.
 
 Format your response clearly with these sections:
@@ -265,11 +267,12 @@ Format your response clearly with these sections:
         `bundle/assets/bigquery/<project>/<dataset>.md`; skip single-child
         pass-through engine/project index pages by default unless fan-out or
         shared database context warrants them, `SUBSKILL.md` §1; keep
-        `bundle/index.md` untyped with at most the optional `okf_version: "0.2"`
-        key, OKF v0.2 §8, or remove an empty stub). If importing an OKF bundle
-        or when the user prefers their own directory structure, ask whether to
-        apply this layout (recommended) or keep their current directory
-        structure as-is.
+        `bundle/index.md` untyped with at most optional bundle metadata
+        (`okf_version: "0.3"` or `"0.2"`, `title`, `description`, `license`,
+        `x-*` extension keys), OKF v0.3 §8, or remove an empty stub). If
+        importing an OKF bundle or when the user prefers their own directory
+        structure, ask whether to apply this layout (recommended) or keep their
+        current directory structure as-is.
     -   **Table Context docs:** `bundle/assets/<engine>/<container>/<table>.md`
         (with `resource:` pointing to the engine's system entry,
         `extra.resource.parent: assets/<engine>/<container>`, grain, column
@@ -298,6 +301,16 @@ Format your response clearly with these sections:
         omitted on a regional context set). Join keys and cardinality go in the
         table-context body text, never in a `schema-join` link.
 4.  **Conflicts, Declined Out-of-Scope Items & Open Questions:**
+    -   Keep **required setup inputs** (such as target project, location,
+        context set name, or local-only choice) clearly separated from
+        **optional business clarifications** (such as undocumented column
+        meanings or optional live SQL tests), so the user can approve the plan
+        quickly without wading through mixed admin and domain questions.
+    -   **Proposed drafts for review** (Proposal Mode, `SKILL.md`): each
+        description, rule, definition, join, caveat, or starter SQL you drafted
+        because the user asked for content the sources don't state, shown apart
+        from grounded facts with what it is based on. Approving the plan
+        confirms them; the user can edit or drop any item.
     -   Any contradictions between sources (both sides cited).
     -   Any out-of-scope requests declined (certification, access settings,
         glossary term writes, OSI-G).

@@ -5,25 +5,25 @@ BigQuery On-Demand compute cost spikes, query scan volume growth, and runaway
 queries. It focuses strictly on On-Demand compute billable usage
 (`total_bytes_billed` converted to TiB in `INFORMATION_SCHEMA.JOBS`). Each
 section connects the observed symptom to potential root causes and points to the
-corresponding query in `bigquery-observability`.
+corresponding query in `@skill:bigquery-observability`.
 
 ## Table of Contents
 
 -   [1. 4-Step Diagnostic Funnel](#1-4-step-diagnostic-funnel) (Lines 28-81)
 -   [2. Diagnostic Workflows by Symptom & Root Cause](#2-diagnostic-workflows-by-symptom-root-cause)
-    (Lines 83-260)
+    (Lines 83-282)
     -   [Scenario 1: The Bully Query (Unpartitioned Runaway Scan)](#scenario-1-the-bully-query-unpartitioned-runaway-scan)
-        (Lines 85-146)
+        (Lines 85-147)
     -   [Scenario 2: Hidden RLS Redacted Costs](#scenario-2-hidden-rls-redacted-costs)
-        (Lines 148-174)
-    -   [Scenario 3: BQML Model Training Rates](#scenario-3-bqml-model-training-rates)
-        (Lines 176-202)
+        (Lines 149-195)
+    -   [Scenario 3: BigQuery ML Model Training Rates](#scenario-3-bigquery-ml-model-training-rates)
+        (Lines 197-223)
     -   [Scenario 4: User / Service Account Bursting & Missing Quotas](#scenario-4-user-service-account-bursting-missing-quotas)
-        (Lines 204-228)
+        (Lines 225-250)
     -   [Scenario 5: Querying Very Small Tables (10 MiB Minimum Billed Data Floor)](#scenario-5-querying-very-small-tables-10-mib-minimum-billed-data-floor)
-        (Lines 230-260)
+        (Lines 252-282)
 -   [3. Telemetry & Data Retrieval Reference](#3-telemetry-data-retrieval-reference)
-    (Lines 262-284)
+    (Lines 284-307)
 
 ## 1. 4-Step Diagnostic Funnel
 
@@ -60,9 +60,9 @@ Month-over-Month comparisons):
             across automated pipelines.
         *   **The Bully Query:** A single expensive query scanning terabytes or
             petabytes unconstrained.
-        *   **BQML Model Training:** `CREATE MODEL` operations under On-Demand
-            pricing that bill processed bytes at specialized model training
-            rates.
+        *   **BigQuery ML Model Training:** `CREATE MODEL` operations under
+            On-Demand pricing that bill processed bytes at specialized model
+            training rates.
         *   **Hidden RLS Redactions:** Queries against Row-Level Security tables
             returning `NULL` in `total_bytes_billed`.
 
@@ -95,7 +95,8 @@ Month-over-Month comparisons):
     *   **Table:** `INFORMATION_SCHEMA.JOBS_BY_PROJECT` (or
         `INFORMATION_SCHEMA.JOBS`), `INFORMATION_SCHEMA.COLUMNS`,
         `INFORMATION_SCHEMA.TABLE_OPTIONS`.
-    *   **Filters:** `job_type = 'QUERY'`, `statement_type != 'SCRIPT'`,
+    *   **Filters:** `job_type = 'QUERY'`, `reservation_id IS NULL`,
+        `(statement_type != 'SCRIPT' OR statement_type IS NULL)`,
         `creation_time >= TIMESTAMP_SUB(...)`.
     *   **Key Fields:** `project_id` (crucial for org/folder-level views),
         `job_id`, `user_email`, `total_bytes_billed`, `total_bytes_processed`,
@@ -105,7 +106,7 @@ Month-over-Month comparisons):
         `clustering_ordinal_position` (in `COLUMNS`); `option_name =
         'require_partition_filter'`, `option_value` (in `TABLE_OPTIONS`).
 *   **Diagnostic Procedure & Telemetry:** See **Telemetry & Data Retrieval
-    Reference** below to calculate canonical billed TiB, account for BQML
+    Reference** below to calculate canonical billed TiB, account for BigQuery ML
     multipliers, and sort by spend descending:
     1.  **Query-Template Spend Attribution:** Group `JOBS_BY_PROJECT` by
         `query_info.query_hashes.normalized_literals` to sum job-level
@@ -127,7 +128,7 @@ Month-over-Month comparisons):
         different kind of partitioning; use `CREATE TABLE ... PARTITION BY ...
         CLUSTER BY ... AS SELECT * FROM ...` (CTAS) to create a new partitioned
         and clustered table (or `DROP` and recreate it). For table partitioning
-        and clustering design, refer to the `bigquery-optimization` skill.
+        and clustering design, refer to the `@skill:bigquery-optimization` skill.
     *   **Enforce Partition Filtering:** Require partition filters on large
         partitioned tables:
         *   *DDL:* `ALTER TABLE {dataset_id}.{table_id} SET OPTIONS
@@ -151,29 +152,49 @@ Month-over-Month comparisons):
     `INFORMATION_SCHEMA.JOBS`, causing standard sum queries to undercount spend
     and creating an apparent discrepancy with the Cloud Billing invoice.
 *   **Potential Root Causes:** Row-Level Security (RLS) policies are active on
-    the scanned tables. BigQuery masks `total_bytes_billed` to prevent inferring
-    filtered row counts or data distributions from scan sizes.
+    the scanned tables. BigQuery hides sensitive statistics
+    (`total_bytes_billed`, `total_bytes_processed`, partitions processed, and
+    `job_stages`) on all queries against tables with row-level access policies
+    to prevent side-channel inference.
 *   **Key Telemetry & Tables:**
-    *   **Tables:** `INFORMATION_SCHEMA.JOBS`,
-        `INFORMATION_SCHEMA.ROW_ACCESS_POLICIES`.
-    *   **Filters:** `job_type = 'QUERY'`, `total_bytes_billed IS NULL`,
-        `error_result IS NULL`.
+    *   **Tables:** `INFORMATION_SCHEMA.JOBS` (audit active row access policies
+        and filter predicates via `INFORMATION_SCHEMA.ROW_ACCESS_POLICIES` —
+        note that BigQuery sharing (formerly Analytics Hub) linked datasets
+        return zero rows without error, so check the publisher source dataset
+        instead — or list policies and grantees with
+        `bq ls --row_access_policies {dataset_id}.{table_id}`).
+    *   **Filters:** `job_type = 'QUERY'`, `reservation_id IS NULL`,
+        `state = 'DONE'` (or `end_time IS NOT NULL`),
+        `(statement_type != 'SCRIPT' OR statement_type IS NULL)`,
+        `total_bytes_billed IS NULL`,
+        `(error_result IS NULL OR error_result.reason = 'stopped')`.
     *   **Key Fields:** `project_id` (for org/folder-level views), `job_id`,
-        `user_email`, `referenced_tables`, `total_bytes_processed`.
-*   **Diagnostic Procedure & Telemetry:** Count the volume of redacted queries
-    in `INFORMATION_SCHEMA.JOBS` where `total_bytes_billed IS NULL` and
-    `error_result IS NULL`. See **Telemetry & Data Retrieval Reference** below
-    to audit active row access filters on referenced tables.
+        `user_email`, `referenced_tables` (`total_bytes_processed` is also
+        `NULL` in `INFORMATION_SCHEMA.JOBS` when RLS is active).
+*   **Diagnostic Procedure & Telemetry:** Count the volume of candidate redacted
+    on-demand queries in `INFORMATION_SCHEMA.JOBS` where `job_type = 'QUERY'`,
+    `reservation_id IS NULL`, `state = 'DONE'` (or `end_time IS NOT NULL`),
+    `(statement_type != 'SCRIPT' OR statement_type IS NULL)`,
+    `total_bytes_billed IS NULL`, and
+    `(error_result IS NULL OR error_result.reason = 'stopped')` (filtering out
+    reservation jobs, in-flight jobs, and `SCRIPT` parent rows prevents false
+    positives; verify `referenced_tables` against
+    `INFORMATION_SCHEMA.ROW_ACCESS_POLICIES` to confirm RLS rather than non-RLS
+    queries cancelled before scanning or metadata-only statements). See
+    **Telemetry & Data Retrieval Reference** below to audit active row access
+    policies on referenced tables.
 *   **Remediation & Actions:**
-    *   **Audit Service Account Access:** For automated ETL/BI service accounts
-        requiring full table data, grant appropriate table-level permissions or
-        use authorized views/raw tables without row access policies so scan
-        sizes are unmasked.
-    *   **Reconcile with Billing Reports:** Use Google Cloud Billing Reports
-        grouped by SKU (`Analysis`) to track complete financial invoice amounts
-        including RLS-redacted queries.
+    *   **Audit Logs or Separate Base Tables:** No Identity and Access
+        Management (IAM) permission or role unmasks `total_bytes_billed` in
+        `INFORMATION_SCHEMA.JOBS` when a referenced table has row-level access
+        policies. Project Owners can view bytes processed in Cloud Audit Logs,
+        or route trusted full-table ETL/BI pipelines to separate raw base tables
+        that have no row-level access policies.
+    *   **Reconcile with Billing Reports:** Use Cloud Billing reports grouped by
+        SKU (`Analysis`) to track complete financial invoice amounts including
+        RLS-redacted queries.
 
-### Scenario 3: BQML Model Training Rates
+### Scenario 3: BigQuery ML Model Training Rates
 
 *   **When to Use / Symptoms:** Billed bytes or invoice costs are significantly
     higher than scanned bytes for specific queries due to machine learning
@@ -219,13 +240,14 @@ Month-over-Month comparisons):
     to identify the specific bursting script.
 *   **Remediation & Actions:**
     *   **Configure Cloud Quotas:** Set custom daily query usage limits in the
-        Google Cloud Console under **IAM & Admin** > **Quotas & System
+        Google Cloud console under **IAM & Admin** > **Quotas & System
         Limits** > **BigQuery API**:
         *   `Query usage per day` (project-level cap).
         *   `Query usage per day per user` (prevents a single rogue script from
             exhausting the budget).
     *   **Project Workload Isolation:** Separate automated pipelines from ad-hoc
-        analytical users into separate GCP projects with distinct quota limits.
+        analytical users into separate Google Cloud projects with distinct quota
+        limits.
 
 ### Scenario 5: Querying Very Small Tables (10 MiB Minimum Billed Data Floor)
 
@@ -261,24 +283,25 @@ Month-over-Month comparisons):
 
 ## 3. Telemetry & Data Retrieval Reference
 
-If the `bigquery-observability` skill is available in your workspace, refer to
+If the `@skill:bigquery-observability` skill is available in your workspace, refer to
 its shared telemetry references for canonical query templates and schema
 dictionaries. All essential diagnostic workflows, formulas, and remediation
 levers are self-contained within this guide.
 
-*   **On-Demand Billed Bytes & Daily Spend:** See the `bigquery-observability`
+*   **On-Demand Billed Bytes & Daily Spend:** See the `@skill:bigquery-observability`
     skill (`references/compute_ondemand_billable.md`, section "CORE RULE: The
     Golden Base CTE (bytes_billed_cte)") for the canonical bytes billed CTE with
-    BQML multipliers and timezone alignment.
+    BigQuery ML multipliers and timezone alignment.
 *   **Table Partitioning, Clustering & Filter Enforcement Audit:** See the
-    `bigquery-observability` skill (`references/storage_footprints.md`, section
+    `@skill:bigquery-observability` skill (`references/storage_footprints.md`, section
     "Table Partitioning, Clustering & Filter Enforcement Audit") to inspect
     `INFORMATION_SCHEMA.COLUMNS` and `INFORMATION_SCHEMA.TABLE_OPTIONS` for
     partitioning columns, clustering columns, and `require_partition_filter`.
-*   **Job Metadata:** See the `bigquery-observability` skill
+*   **Job Metadata:** See the `@skill:bigquery-observability` skill
     (`references/schema_compute.md`, section "1. Jobs & Compute Telemetry
     Views") for `INFORMATION_SCHEMA.JOBS` view schema.
-*   **Security & Access Policies:** See the `bigquery-observability` skill
+*   **Security & Access Policies:** See the `@skill:bigquery-observability` skill
     (`references/schema_others.md`, section
-    "`INFORMATION_SCHEMA.ROW_ACCESS_POLICIES` & `ROW_ACCESS_POLICY_OPTIONS`")
-    for `INFORMATION_SCHEMA.ROW_ACCESS_POLICIES` view schema.
+    "`INFORMATION_SCHEMA.ROW_ACCESS_POLICIES`") for auditing active row-level
+    access policies and filter predicates via SQL, or inspecting grantees with
+    `bq ls --row_access_policies` / `rowAccessPolicies.getIamPolicy`.

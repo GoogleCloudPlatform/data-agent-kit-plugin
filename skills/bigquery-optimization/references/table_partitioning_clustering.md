@@ -276,18 +276,18 @@ table or schema:
 
 ## 7. Telemetry & Data Retrieval Reference
 
-If the `bigquery-observability` skill is available in your workspace, refer to
+If the `@skill:bigquery-observability` skill is available in your workspace, refer to
 its shared telemetry references for canonical query templates and schema
 dictionaries. All essential table design workflows, DDL templates, and
 remediation levers are self-contained within this guide.
 
 *   **Table Partitioning, Clustering & Filter Enforcement Audit:** See the
-    `bigquery-observability` skill (`references/storage_footprints.md`, section
+    `@skill:bigquery-observability` skill (`references/storage_footprints.md`, section
     "Table Partitioning, Clustering & Filter Enforcement Audit") to query
     `INFORMATION_SCHEMA.COLUMNS` and `INFORMATION_SCHEMA.TABLE_OPTIONS` for
     unpartitioned tables, partitioning column types, clustering columns, and
     `require_partition_filter`.
-*   **High-Scan Referenced Tables Discovery:** See the `bigquery-observability`
+*   **High-Scan Referenced Tables Discovery:** See the `@skill:bigquery-observability`
     skill (`references/compute_ondemand_billable.md`, section "CORE RULE: The
     Golden Base CTE (bytes_billed_cte)") to group
     `INFORMATION_SCHEMA.JOBS_BY_PROJECT` by
