@@ -4,12 +4,13 @@ How to run the optional verification (SKILL.md Step 2) for a Serverless workload
 
 > [!NOTE]
 >
-> When production input data is inaccessible (for example, in test or staging
-> environments) or when the user asks for synthetic input data generation at a
-> target scale (`1mb`–`1tb`), follow
-> [synthetic_data_generation.md](synthetic_data_generation.md) alongside the
-> Serverless flag rules below. Synthetic data generation requires a Spark event
-> log from the workload.
+> When the user asks for pre- and post-upgrade output parity validation, follow
+> [upgrade_validation.md](upgrade_validation.md) (generating event-log-driven
+> synthetic inputs via
+> [synthetic_data_generation.md](synthetic_data_generation.md)) alongside the
+> Serverless flag rules below. When only synthetic input data generation is
+> requested, follow
+> [synthetic_data_generation.md](synthetic_data_generation.md).
 
 ## V1. Gather and confirm the configuration
 

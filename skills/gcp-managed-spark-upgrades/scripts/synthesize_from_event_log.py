@@ -1088,6 +1088,57 @@ def _extract_filter_anchors(text: str) -> Dict[str, List[str]]:
   return dict(anchors)
 
 
+_SINK_READ_OPTION_KEYS = frozenset({
+    "header",
+    "sep",
+    "delimiter",
+    "quote",
+    "escape",
+    "linesep",
+    "nullvalue",
+    "emptyvalue",
+    "nanvalue",
+    "positiveinf",
+    "negativeinf",
+    "dateformat",
+    "timestampformat",
+    "encoding",
+    "charset",
+    "multiline",
+})
+_SINK_WHITESPACE_SENSITIVE_OPT_KEYS = frozenset({
+    "sep",
+    "delimiter",
+    "quote",
+    "escape",
+    "linesep",
+    "emptyvalue",
+})
+
+
+_SINK_OPT_SPLIT_RE = re.compile(r",\s*(?=[A-Za-z_][A-Za-z0-9_.-]*=)")
+
+
+def _parse_sink_read_options(raw_opts: Optional[str]) -> dict[str, str]:
+  """Extracts safe read-back format options from Spark's `[k=v, ...]` block."""
+  if not raw_opts or not raw_opts.strip():
+    return {}
+  opts: dict[str, str] = {}
+  for item in _SINK_OPT_SPLIT_RE.split(raw_opts):
+    if "=" not in item:
+      continue
+    raw_k, raw_v = item.split("=", 1)
+    key = raw_k.strip().lower()
+    if key not in _SINK_READ_OPTION_KEYS:
+      continue
+    opts[key] = (
+        raw_v
+        if key in _SINK_WHITESPACE_SENSITIVE_OPT_KEYS
+        else raw_v.strip()
+    )
+  return opts
+
+
 def _extract_sink_from_plan_text(
     exec_id: int,
     plan_text: str,
@@ -1156,32 +1207,42 @@ def _extract_sink_from_plan_text(
 
   fs_cmd_re = re.compile(
       r"InsertIntoHadoopFsRelationCommand\s+([^\s,]+)\s*,"
-      r"[^,\n]*,\s*([A-Za-z0-9_.-]+)\s*,.*?,\s*(Overwrite|Append|ErrorIfExists|Ignore)",
+      r"(?:[^,\n]*,)*?\s*([A-Za-z0-9_.-]+)\s*,"
+      r"(?:\s*\[([^\]\n]*)\]\s*,)?\s*"
+      r"(Overwrite|Append|ErrorIfExists|Ignore)\b",
       re.IGNORECASE,
   )
-  seen_uris: Set[str] = set()
+  seen_sinks: Dict[str, Dict[str, Any]] = {}
   for m in fs_cmd_re.finditer(plan_text):
     uri = m.group(1).strip().rstrip(",")
-    if uri in seen_uris:
+    sink_opts = _parse_sink_read_options(m.group(3))
+    if uri in seen_sinks:
+      if sink_opts:
+        existing_opts = seen_sinks[uri].setdefault("options", {})
+        for opt_k, opt_v in sink_opts.items():
+          existing_opts.setdefault(opt_k, opt_v)
       continue
-    seen_uris.add(uri)
     fmt_raw = m.group(2).strip().lower()
     fmt = "parquet"
     for cand in ("parquet", "csv", "json", "orc", "avro", "text", "delta"):
       if cand in fmt_raw:
         fmt = cand
         break
-    sinks.append({
+    sink_entry: Dict[str, Any] = {
         "sink_id": f"sink_exec_{exec_id}_{len(sinks)}",
         "execution_id": exec_id,
         "sink_uri": uri,
         "format": fmt,
-        "mode": m.group(3).lower(),
+        "mode": m.group(4).lower(),
         "expected_rows": written_rows,
         "ordered": has_top_sort,
         "sort_keys": sort_keys,
         "volatile_columns": volatile_cols,
-    })
+    }
+    if sink_opts:
+      sink_entry["options"] = sink_opts
+    seen_sinks[uri] = sink_entry
+    sinks.append(sink_entry)
 
   bq_cmd_re = re.compile(
       r"SaveIntoDataSourceCommand\s+.*?BigQuery.*?\btable=([A-Za-z0-9_.:-]+)",
@@ -1189,10 +1250,9 @@ def _extract_sink_from_plan_text(
   )
   for m in bq_cmd_re.finditer(plan_text or ""):
     tbl = m.group(1).strip()
-    if tbl in seen_uris:
+    if tbl in seen_sinks:
       continue
-    seen_uris.add(tbl)
-    sinks.append({
+    bq_entry = {
         "sink_id": f"sink_exec_{exec_id}_{len(sinks)}",
         "execution_id": exec_id,
         "sink_uri": tbl,
@@ -1202,7 +1262,9 @@ def _extract_sink_from_plan_text(
         "ordered": False,
         "sort_keys": [],
         "volatile_columns": volatile_cols,
-    })
+    }
+    seen_sinks[tbl] = bq_entry
+    sinks.append(bq_entry)
 
   return sinks
 
