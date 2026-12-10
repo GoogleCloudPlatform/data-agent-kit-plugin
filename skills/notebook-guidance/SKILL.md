@@ -10,7 +10,7 @@ description: |-
   Do NOT use for single-value lookups (e.g., row count or table last-updated check), schema-only lookups, or standalone .py/.sql scripts.
 license: Apache-2.0
 metadata:
-  version: v11
+  version: v12
   publisher: google
 ---
 
@@ -79,8 +79,8 @@ comparison is involved, favor a notebook and a visualization. A notebook is the
         error propagation in notebooks is expensive to fix. `execute_cell`
         returns outputs inline — do **NOT** follow a completed `execute_cell`
         call with a redundant `get_cell_outputs` call.
-    *   **If `execute_cell` is NOT available** (standalone CLI or disabled in
-        IDE settings):
+    *   **If `execute_cell` is NOT available** (for example, disabled in IDE
+        settings):
         *   Create the complete notebook using the notebook MCP editing tools.
         *   Tell the user to run the notebook and let you know when it finishes
             so you can inspect outputs and fix any errors.
@@ -138,20 +138,35 @@ generate; for Spark session initialization follow `@skill:gcp-spark`.
     -   **Ask when Ambiguous**: If multiple options fit, ask if they prefer a
         **Local Python** or a **Remote Kernel**.
 2.  **For Local Setup (Only After Kernel Failure or Explicit Request)**: When
-    local kernel setup is explicitly requested or needed to resolve a kernel
-    error, use `@skill:managing-python-dependencies` to check/create a virtual
-    environment and install `ipykernel` and required libraries.
+    local kernel setup is explicitly requested or confirmed by the user after a
+    kernel error, use `@skill:managing-python-dependencies` to check/create a
+    project virtual environment and install `ipykernel` and required libraries
+    (never run global `pip install`).
+    -   **Standalone CLI (without an IDE)**: Headless execution also requires
+        `nbclient` in that virtual environment. Do **not** ask for or install
+        `nbclient` proactively or when running inside an IDE — only ask the user
+        to install `nbclient` (and `ipykernel` if missing) when `execute_cell`
+        reports it missing.
+    -   **Conflicting local environments (standalone CLI)**: If multiple local
+        virtual environments conflict, ask the user which environment to use,
+        then register a custom non-`python3` kernelspec (e.g.
+        `<venv>/bin/python -m ipykernel install --user --name <name>`) and set
+        `metadata.kernelspec.name` in the notebook.
 3.  **For Remote Setup**: Advise the user to use the UI to select the
-    appropriate remote kernel.
+    appropriate remote kernel. (In standalone CLIs without an IDE, remote
+    kernels are not yet supported.)
 
 > [!IMPORTANT]
 >
-> **HARD STOP on kernel failure**: If a cell execution returns "no active
-> kernel" or any kernel-not-found error, you MUST **stop immediately**. Do NOT
-> scaffold, generate, or insert any further cells. Inform the user which kernel
-> is needed (e.g., PySpark / Dataproc Serverless) and wait for explicit
-> confirmation that a kernel is active before proceeding with notebook
-> execution.
+> **HARD STOP on kernel failure**: If `execute_cell` or `execute_notebook`
+> returns "no active kernel", any kernel-not-found error, conflicting local
+> environments, or a kernel startup error (such as missing runtime packages like
+> `ipykernel`/`nbclient`/`nbformat` or sandbox errors like
+> `Operation not permitted`), you MUST **stop immediately**. Do NOT scaffold,
+> generate, or insert any further cells, and do NOT run global `pip install` or
+> retry failing sandboxed shell commands. Inform the user which kernel or
+> environment setup is needed and wait for explicit confirmation before
+> following Step 2 or resuming notebook execution.
 
 ### Reactive Library Installation (Only on Missing Package)
 
@@ -242,8 +257,10 @@ when `execute_cell` is unavailable), you **MUST** use them to create, edit, and
 inspect notebooks:
 
 *   You **MUST NOT** generate `.ipynb` files programmatically (for example with
-    `nbformat`), hand-edit raw `.ipynb` JSON, or execute notebooks in batch from
-    the shell (for example `jupyter nbconvert --execute` or `papermill`).
+    `nbformat`), hand-edit raw `.ipynb` JSON (except setting
+    `metadata.kernelspec.name` when resolving a local environment conflict), or
+    execute notebooks in batch from the shell (for example
+    `jupyter nbconvert --execute` or `papermill`).
 *   You **MUST NOT** read executed `.ipynb` files in full with generic file-read
     tools (base64 image outputs bloat context); use cell-scoped notebook MCP
     tools (`get_notebook_info`, `list_cells`, `read_cell`, `get_cell_range`,
