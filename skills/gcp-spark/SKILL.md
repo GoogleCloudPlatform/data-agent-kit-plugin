@@ -17,7 +17,7 @@ description: |
   - Troubleshooting failed Spark jobs or Dataproc batches (use @skill:gcp-spark-troubleshooting).
 license: Apache-2.0
 metadata:
-  version: v40
+  version: v41
   publisher: google
 ---
 
@@ -227,12 +227,15 @@ metadata:
         -   **Azure Blob Storage & ADLS Gen2 (`abfss://`, `wasbs://`,
             `wasb://`)**: `references/azure_storage.md`
     *   **Machine Learning Tasks**: Refer to `@skill:ml-best-practices` skill
-        and `references/ml_tasks.md` when generating Machine Learning code.
+        and `references/ml_tasks.md` when generating Machine Learning code (with
+        `ManagedSparkSession`, follow its "Spark ML over Spark Connect"
+        section).
     *   **Spark Optimizations & Broadcast Joins**: **ALWAYS** refer to
-        `references/spark_optimizations.md`. When joining a large DataFrame with
-        a small lookup or dimension table, you MUST use `broadcast()`
-        (`from pyspark.sql.functions import broadcast`) on the small table.
-        Treat about 10 MB (Spark's default
+        `references/spark_optimizations.md`, including its Spark Connect
+        (`ManagedSparkSession`) pitfalls when using Spark Connect. When joining
+        a large DataFrame with a small lookup or dimension table, you MUST use
+        `broadcast()` (`from pyspark.sql.functions import broadcast`) on the
+        small table. Treat about 10 MB (Spark's default
         `spark.sql.autoBroadcastJoinThreshold`) as a guide to what counts as
         small, not a hard limit.
 5.  **Verify schema before write**: **ALWAYS** verify that the dataframe and
