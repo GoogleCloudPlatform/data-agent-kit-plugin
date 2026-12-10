@@ -208,3 +208,61 @@ df.write.mode("overwrite").parquet("gs://bucket/out")
 # GOOD: a single action — the write itself
 df.write.mode("overwrite").parquet("gs://bucket/out")
 ```
+
+## Spark Connect (`ManagedSparkSession`) Pitfalls
+
+`ManagedSparkSession` runs your code remotely over Spark Connect. Write your
+code with the following behaviors in mind.
+
+-   **ANSI SQL mode is on by default in Spark 4.0+**: `spark.sql.ansi.enabled`
+    defaults to `true` (it was `false` in Spark 3.5), so division by zero,
+    invalid casts and overflow raise errors instead of returning `NULL`. Where
+    inputs can be zero, malformed or empty, use `F.try_divide`,
+    `col.try_cast(...)` (Spark 4.0+; on Spark 3.5 use
+    `F.expr("try_cast(c AS INT)")`) and `F.try_to_timestamp`. Grouped statistics
+    are affected too: a per-group `corr` over a group whose values are constant
+    can raise `[DIVIDE_BY_ZERO]`. Filter such groups out first, or build the
+    ratio with a safe divide over the rows where both columns are non-null:
+
+    ```python
+    # BAD: [DIVIDE_BY_ZERO] when a group has zero variance
+    df.groupBy("product_id").agg(F.corr("amount", "price"))
+
+    # GOOD: NULL instead of an error for zero-variance groups. dropna() keeps
+    # the numerator and denominator on the same rows, as F.corr does.
+    df.dropna(subset=["amount", "price"]).groupBy("product_id").agg(
+        F.try_divide(
+            F.covar_samp("amount", "price"),
+            F.stddev_samp("amount") * F.stddev_samp("price"),
+        ).alias("corr_amount_price")
+    )
+    ```
+
+-   **`pivot(...).count()` is rejected**: on Spark Connect,
+    `df.groupBy(k).pivot(c, values).count()` fails with
+    `[INVALID_USAGE_OF_STAR_OR_REGEX] Invalid usage of '*' in Pivot`. Use an
+    explicit aggregate instead:
+    `df.groupBy(k).pivot(c, values).agg(F.count("*"))`.
+
+-   **No `sparkContext` or RDD API**: Spark Connect has no `spark.sparkContext`,
+    `df.rdd`, `sc.parallelize`, accumulators or `SparkContext` broadcast
+    variables. Use the DataFrame and SQL APIs (for example
+    `spark.createDataFrame` and `F.broadcast()` join hints).
+
+-   **Transient transport errors**: a `SparkConnectGrpcException` with
+    `StatusCode.INTERNAL` and `Encountered end-of-stream mid-frame` is a
+    connection problem between the client and the session, not a bug in your
+    code. Re-run the same cell once; if it fails again, restart the kernel and
+    re-run the notebook from the top. Don't rewrite or reduce the analysis to
+    work around it, and don't try to connect to the `sc://` endpoint directly.
+    If it still fails after a restart, report the error and the session ID.
+
+-   **Round trips on small data**: every Spark action is a remote round trip.
+    Once the data is aggregated down to a small result (for example a monthly
+    series of a few hundred rows), call `toPandas()` on it once and continue in
+    pandas, scikit-learn or statsmodels. Don't fit many Spark ML models or call
+    `spark.createDataFrame` inside a loop on tiny data; batch predictions into
+    one DataFrame instead.
+
+-   **Spark ML**: fitted models live in a server-side cache and can be evicted;
+    see "Spark ML over Spark Connect" in `references/ml_tasks.md`.

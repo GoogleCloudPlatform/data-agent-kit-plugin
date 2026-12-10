@@ -1,23 +1,24 @@
 ---
 name: gcp-spark
 description: |
-  Authors, optimizes, and runs PySpark and Spark code on Google Cloud Managed Spark
-  (Dataproc Serverless, clusters, and Spark Connect).
+  Authors, optimizes, and runs any PySpark, Spark, or Spark SQL code (notebooks,
+  scripts, Dataproc Serverless/clusters, Spark Connect). Always load for PySpark
+  or Spark tasks, even if GCP or Dataproc is not mentioned.
   Use when:
-  - Authoring or running Spark/PySpark notebooks in any kernel (Local Kernel,
-    Spark Connect, ManagedSparkSession, Remote Spark / Remote Kernel).
-  - Querying, transforming, or writing data with PySpark or Spark SQL (also
-    `.sql` query files), including Apache / BigLake Iceberg, BigQuery, GCS,
-    Spanner, Cloud SQL, AlloyDB, Amazon S3, or Azure Blob Storage / ADLS Gen2.
-  - Building PySpark ETL pipelines, machine learning workloads, or batch jobs.
+  - Authoring or running Spark/PySpark notebooks in any kernel (Local, Spark
+    Connect, ManagedSparkSession, Remote).
+  - Querying, transforming, or writing data with PySpark or Spark SQL (`.sql`
+    files), including BigLake/Apache Iceberg, BigQuery, GCS, Spanner, Cloud SQL,
+    AlloyDB, S3, or Azure Storage / ADLS Gen2.
+  - Building PySpark ETL pipelines, ML workloads, or batch jobs.
   - Managing Dataproc clusters, serverless batches, or interactive sessions.
-  - Optimizing PySpark or Spark SQL queries for performance, memory, and OOM prevention.
+  - Optimizing PySpark/Spark SQL queries for performance, memory, and OOMs.
   Do NOT use when:
-  - Auditing multi-region fleet inventory, DCU/cost consumption, idle/zombie clusters, or workload observability (use @skill:gcp-spark-observability).
-  - Troubleshooting failed Spark jobs or Dataproc batches (use @skill:gcp-spark-troubleshooting).
+  - Auditing fleet inventory, DCU/cost, idle clusters, or observability (use @skill:gcp-spark-observability).
+  - Troubleshooting failed Spark jobs or batches (use @skill:gcp-spark-troubleshooting).
 license: Apache-2.0
 metadata:
-  version: v40
+  version: v42
   publisher: google
 ---
 
@@ -227,12 +228,15 @@ metadata:
         -   **Azure Blob Storage & ADLS Gen2 (`abfss://`, `wasbs://`,
             `wasb://`)**: `references/azure_storage.md`
     *   **Machine Learning Tasks**: Refer to `@skill:ml-best-practices` skill
-        and `references/ml_tasks.md` when generating Machine Learning code.
+        and `references/ml_tasks.md` when generating Machine Learning code (with
+        `ManagedSparkSession`, follow its "Spark ML over Spark Connect"
+        section).
     *   **Spark Optimizations & Broadcast Joins**: **ALWAYS** refer to
-        `references/spark_optimizations.md`. When joining a large DataFrame with
-        a small lookup or dimension table, you MUST use `broadcast()`
-        (`from pyspark.sql.functions import broadcast`) on the small table.
-        Treat about 10 MB (Spark's default
+        `references/spark_optimizations.md`, including its Spark Connect
+        (`ManagedSparkSession`) pitfalls when using Spark Connect. When joining
+        a large DataFrame with a small lookup or dimension table, you MUST use
+        `broadcast()` (`from pyspark.sql.functions import broadcast`) on the
+        small table. Treat about 10 MB (Spark's default
         `spark.sql.autoBroadcastJoinThreshold`) as a guide to what counts as
         small, not a hard limit.
 5.  **Verify schema before write**: **ALWAYS** verify that the dataframe and
