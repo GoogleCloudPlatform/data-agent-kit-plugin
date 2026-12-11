@@ -193,12 +193,12 @@ as planned changes; apply them to the working copy in Step 1.6, after checkpoint
     Each line is `<artifact>/<version>/<classifier>/<jar>`. The list describes
     Apache Spark's default Scala build, so compare artifact names without their
     Scala suffix. Managed Spark's build can differ slightly, and on clusters
-    Hadoop's libraries are on the classpath too: also check the deployment's
-    sub-minor library upgrades page ("Component Versions" in
-    `spark_migration_reference.md`) for Managed Spark Java/JAR library upgrades
-    and breaking-change `Remarks`, and if a cluster of the target version is at
-    hand, its `/usr/lib/spark/jars/` directory and `hadoop classpath --glob`
-    output are authoritative.
+    Hadoop's libraries are on the classpath too: also check the cluster release
+    notes or Serverless sub-minor library upgrades page ("Component Versions"
+    in `spark_migration_reference.md`) for Managed Spark Java/JAR library
+    upgrades and breaking-change remarks, and if a cluster of the target
+    version is at hand, its `/usr/lib/spark/jars/` directory and
+    `hadoop classpath --glob` output are authoritative.
 
     Compare the list with the dependency tree (section 3), starting with the
     usual collisions: Jackson (`jackson-module-scala` must match the platform's
