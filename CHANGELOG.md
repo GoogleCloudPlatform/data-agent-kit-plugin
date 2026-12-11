@@ -8,7 +8,6 @@
 * Add data validation pre/post upgrade based on synthetic data ([d91a395](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/d91a3954ad70da986a17da680dd53b443538432a))
 * Add event-log-driven synthetic data generation to Managed Spark upgrades. ([95c5571](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/95c55718a82ca0f01efc9a53aaedc27134439e02))
 * Add Managed Spark 4.0 support to upgrade. ([b3dcbc0](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/b3dcbc029c187e4cfe95f52a4a04e2f4be137a61))
-* Add semantic-ontology skill for OSI+G semantic model discovery ([79164ae](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/79164aefac0d710d2c20ebe605115b2e66a7c18f))
 * **dak-setup:** ignore unknown service names in config.json ([09ea147](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/09ea1478332b5fab57bd54697b1d8c32ec6f1014))
 * **dak-setup:** update both mcp_config.json and mcp.json for agy-cli. ([98e3173](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/98e3173a575fc05ddb2261323249bd1d4c7eba92))
 * **gcp-dataflow:** add pre-launch checklist and failure guide ([1f125bc](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/commit/1f125bc27de5443a34e0d33b552e8546719d85e4))
