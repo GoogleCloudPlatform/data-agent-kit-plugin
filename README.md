@@ -45,8 +45,6 @@ and more.
 
 ## Installation
 
-<!-- {x-release-please-start-version} -->
-
 <details>
 <summary><b>Antigravity CLI</b></summary>
 
@@ -124,9 +122,6 @@ $dak:dak-setup
 Restart your agent when prompted to complete the setup. You can now use Codex
 normally with the sandbox enabled.
 </details>
-
-<!-- {x-release-please-end} -->
-<!-- github-release-force: 1.4.0 -->
 
 ## Features and Common Uses
 
@@ -209,3 +204,4 @@ to report bugs, file feature requests, or ask questions.
 
 - [Data Agent Kit homepage](https://cloud.google.com/products/data-agent-kit)
 - [Data Agent Kit documentation](https://docs.cloud.google.com/data-agent-kit)
+- [Data Agent Kit release notes](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/releases)
