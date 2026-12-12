@@ -39,20 +39,20 @@ and Assignment views in BigQuery `INFORMATION_SCHEMA`.
 
 BigQuery Compute and Capacity views are **Region-Only** scoped. They require the
 `region-{region}` dataset qualifier (e.g.
-`` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.{view_name}``) and cannot
-be scoped to a single dataset:
+``FROM `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.{view_name}``) and
+cannot be scoped to a single dataset:
 
 <!-- mdformat off -->
 | View Family | INFORMATION_SCHEMA View(s) | Qualification Scope | Syntax Pattern & Scoping Rules |
 | :--- | :--- | :--- | :--- |
-| **Jobs & Scripts** | `JOBS*` (`_BY_PROJECT`, `_BY_USER`, `_BY_FOLDER`, `_BY_ORGANIZATION`) | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.JOBS*``<br>• Real-time & historical job metadata (180 days retention).<br>• `_BY_USER` variant requires least privilege (`roles/bigquery.user`). |
-| **Job Timeline** | `JOBS_TIMELINE*` (`_BY_PROJECT`, `_BY_USER`, `_BY_FOLDER`, `_BY_ORGANIZATION`) | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.JOBS_TIMELINE*``<br>• 1-second continuous slot time-series slices for fine-grained workload profiling. |
-| **SQL Sessions** | `SESSIONS_BY_USER`, `SESSIONS_BY_PROJECT` | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.SESSIONS*``<br>• Active and interactive multi-statement SQL sessions and notebook lifetimes. |
-| **Reservations** | `RESERVATIONS*`, `RESERVATION_CHANGES*` | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.RESERVATIONS*``<br>• Current baseline slot limits, edition tier bindings, and reservation lifecycle changes (`RESERVATION_CHANGES`). |
-| **Reservation Timeline** | `RESERVATIONS_TIMELINE*` (`_BY_PROJECT`) | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.RESERVATIONS_TIMELINE*``<br>• 1-minute discrete timeline of assigned baseline slots and periodic autoscale slot-seconds (`period_autoscale_slot_seconds`). Retention is 180 days. |
-| **Capacity Commitments** | `CAPACITY_COMMITMENTS*`, `CAPACITY_COMMITMENT_CHANGES*` | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.CAPACITY_COMMITMENTS*``<br>• 1-Year / 3-Year commitment purchases, active states, renewal plans, and lifecycle changes (`CAPACITY_COMMITMENT_CHANGES`). |
-| **Workload Assignments** | `ASSIGNMENTS*`, `ASSIGNMENT_CHANGES*` | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.ASSIGNMENTS*``<br>• Mapping of projects/folders/orgs to specific reservations (`assignee_id`, `job_type`) and assignment lifecycle changes. |
-| **BigQuery BI Engine Capacities** | `BI_CAPACITIES`, `BI_CAPACITY_CHANGES` | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.BI_CAPACITIES``<br>• BI Engine RAM allocation sizes (bytes) and preferred table routing rules (`BI_CAPACITY_CHANGES` for update logs). |
+| **Jobs & Scripts** | `JOBS*` (`_BY_PROJECT`, `_BY_USER`, `_BY_FOLDER`, `_BY_ORGANIZATION`) | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.JOBS* ``<br>• Real-time & historical job metadata (180 days retention).<br>• `_BY_USER` variant requires least privilege (`roles/bigquery.user`). |
+| **Job Timeline** | `JOBS_TIMELINE*` (`_BY_PROJECT`, `_BY_USER`, `_BY_FOLDER`, `_BY_ORGANIZATION`) | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.JOBS_TIMELINE* ``<br>• 1-second continuous slot time-series slices for fine-grained workload profiling. |
+| **SQL Sessions** | `SESSIONS_BY_USER`, `SESSIONS_BY_PROJECT` | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.SESSIONS* ``<br>• Active and interactive multi-statement SQL sessions and notebook lifetimes. |
+| **Reservations** | `RESERVATIONS*`, `RESERVATION_CHANGES*` | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.RESERVATIONS* ``<br>• Current baseline slot limits, edition tier bindings, and reservation lifecycle changes (`RESERVATION_CHANGES`). |
+| **Reservation Timeline** | `RESERVATIONS_TIMELINE*` (`_BY_PROJECT`) | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.RESERVATIONS_TIMELINE* ``<br>• 1-minute discrete timeline of assigned baseline slots and periodic autoscale slot-seconds (`period_autoscale_slot_seconds`). Retention is 180 days. |
+| **Capacity Commitments** | `CAPACITY_COMMITMENTS*`, `CAPACITY_COMMITMENT_CHANGES*` | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.CAPACITY_COMMITMENTS* ``<br>• 1-Year / 3-Year commitment purchases, active states, renewal plans, and lifecycle changes (`CAPACITY_COMMITMENT_CHANGES`). |
+| **Workload Assignments** | `ASSIGNMENTS*`, `ASSIGNMENT_CHANGES*` | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.ASSIGNMENTS* ``<br>• Mapping of projects/folders/organizations to specific reservations (`assignee_id`, `job_type`) and assignment lifecycle changes. |
+| **BigQuery BI Engine Capacities** | `BI_CAPACITIES`, `BI_CAPACITY_CHANGES` | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.BI_CAPACITIES ``<br>• BI Engine RAM allocation sizes (bytes) and preferred table routing rules (`BI_CAPACITY_CHANGES` for update logs). |
 <!-- mdformat on -->
 
 ## 1. Jobs & Compute Telemetry Views
@@ -125,7 +125,7 @@ parent-child script hierarchy, and error classifications. Retention is 180 days.
 | `statement_type` | `STRING` | Enum | SQL statement category (e.g. `'SELECT'`, `'CREATE_MODEL'`, `'SCRIPT'`, `'INSERT'`, `'UPDATE'`, `'DELETE'`). |
 | `timeline` | `ARRAY<RECORD>` | Struct Array | Slice-level stage progression snapshots (`elapsed_ms`, `total_slot_ms`, `pending_units`, `completed_units`, `active_units`). |
 | `total_bytes_billed` | `INT64` | **Bytes** | Raw billable bytes. **Formula to convert to TB:** `(total_bytes_billed / POWER(1024, 4)) * CASE statement_type WHEN 'CREATE_MODEL' THEN 50 ELSE 1 END`. Returns `NULL` if Row-Level Security (RLS) is active. |
-| `total_bytes_processed` | `INT64` | **Bytes** | Total uncompressed bytes scanned after partition/column pruning. Returns `NULL` if Row-Level Security (RLS) is active. |
+| `total_bytes_processed` | `INT64` | **Bytes** | Total uncompressed bytes scanned after partition/column pruning. Returns `NULL` if RLS is active. |
 | `total_modified_partitions` | `INT64` | Count | Number of distinct table partitions updated by DML or load job. |
 | `total_services_sku_slot_ms` | `INT64` | **Slot-ms** | Slot-ms consumed by external service workloads billed on the Services SKU. |
 | `total_slot_ms` | `INT64` | **Slot-ms** | Total slot compute time consumed across entire duration including retries. **Formula for Slot-Hours:** `total_slot_ms / 1000.0 / 3600.0`. |
@@ -393,7 +393,7 @@ records).
 | `scaling_mode` | `STRING` | Enum | Scaling mode (`'ALL_SLOTS'`, `'IDLE_SLOTS_ONLY'`, `'AUTOSCALE_ONLY'`, `'SCALING_MODE_UNSPECIFIED'`). |
 | `scheduling_policy` | `RECORD` | Struct | Default per-project caps within the reservation (`max_slots`, `concurrency`), or `NULL` if unset (Preview; verify availability with a zero-cost dry run via `bq query --use_legacy_sql=false --dry_run` projecting `scheduling_policy` explicitly). |
 | `slot_capacity` | `INT64` | **Slots** | Total configured baseline slot capacity. **Formula for Billable Baseline Slots:** `IF(is_creation_region, slot_capacity, 0)`. |
-| `slots_assigned` | `INT64` | **Slots** | Instantaneous active baseline allocation. Shifts to secondary region during DR failover events (for invoicing, use `slot_capacity` with `is_creation_region`). |
+| `slots_assigned` | `INT64` | **Slots** | Instantaneous active baseline allocation. Shifts to secondary region during disaster recovery failover events (for invoicing, use `slot_capacity` with `is_creation_region`). |
 | `slots_max_assigned` | `INT64` | **Slots** | Maximum slot capacity for reservation including idle sharing (`slots_assigned` if `ignore_idle_slots = TRUE`). |
 <!-- mdformat on -->
 
@@ -518,7 +518,7 @@ and ML workloads.
 <!-- mdformat off -->
 | Column Name | Data Type | Physical Unit | Description |
 | :--- | :--- | :--- | :--- |
-| `assignee_id` | `STRING` | Resource ID | Unprefixed assignee resource ID (project ID such as `'my-project'`, folder ID `'456'`, or organization ID `'789'`; prefixed `projects/...` paths belong to the Reservation REST API `Assignment.assignee` field). |
+| `assignee_id` | `STRING` | Resource ID | Unprefixed assignee resource ID (project ID such as `'my-project'`, folder ID `'456'`, or organization ID `'789'`; prefixed `projects/...` paths belong to the BigQuery Reservation API `Assignment.assignee` field). |
 | `assignee_number` | `INT64` | Numeric ID | Numeric assignee resource ID. |
 | `assignee_type` | `STRING` | Enum | Resource level: `'PROJECT'`, `'FOLDER'`, `'ORGANIZATION'`. |
 | `assignment_id` | `STRING` | ID String | Unique assignment identifier string. |
@@ -554,7 +554,7 @@ they are removed from the view).
 | Column Name | Data Type | Physical Unit | Description |
 | :--- | :--- | :--- | :--- |
 | `action` | `STRING` | Enum | Event type: `'CREATE'`, `'UPDATE'`, `'DELETE'`. |
-| `assignee_id` | `STRING` | Resource ID | Unprefixed assignee resource ID (project ID such as `'my-project'`, folder ID `'456'`, or organization ID `'789'`; prefixed `projects/...` paths belong to the Reservation REST API `Assignment.assignee` field). |
+| `assignee_id` | `STRING` | Resource ID | Unprefixed assignee resource ID (project ID such as `'my-project'`, folder ID `'456'`, or organization ID `'789'`; prefixed `projects/...` paths belong to the BigQuery Reservation API `Assignment.assignee` field). |
 | `assignee_number` | `INT64` | Numeric ID | Numeric assignee resource ID. |
 | `assignee_type` | `STRING` | Enum | Resource type: `'PROJECT'`, `'FOLDER'`, `'ORGANIZATION'`. |
 | `assignment_id` | `STRING` | ID String | Unique assignment identifier string. |
