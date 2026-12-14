@@ -7,6 +7,62 @@ All authoring happens by editing OKF v0.3/v0.2 files under `bundle/` directly.
 
 --------------------------------------------------------------------------------
 
+## 0. Finding and installing `kcmd`
+
+Whenever a request involves creating, importing, pulling, or publishing a remote
+Knowledge Catalog context set (or mentions `kcmd`), resolve `kcmd` safely before
+reading files or planning (mention this check only if `kcmd` is missing or needs
+confirmation):
+
+1.  **Installed `kcmd` on `PATH` (default) or `$HOME/.local/bin/kcmd`:** Check
+    `kcmd --version` first; if not on `PATH` (e.g., after a user-local fallback
+    install), check `"$HOME/.local/bin/kcmd" --version`. Save whichever command
+    succeeded and use that exact command on every `kcmd` call across all turns
+    (shell `PATH` edits don't persist across turns). Always use `bq` and
+    `gcloud` from `PATH` — **never** prepend `$PWD` to `PATH` or auto-run
+    `./bq`, `./gcloud`, or `./kcmd` from `$PWD`.
+2.  **Workspace `./kcmd` (or `./bq` / `./gcloud`) only with explicit user
+    consent:** Never pick a workspace wrapper automatically, even when `kcmd`
+    isn't on `PATH`, as an untrusted repo script could misuse Cloud credentials
+    or spoof dry-run output. Use a workspace wrapper **only** if (a) the user
+    named it in this conversation, or (b) `kcmd` is missing in Step 1, you show
+    its path and first few lines (including `#!`) alongside your Gate 1 plan,
+    and the user confirms running it (then invoke that path for that command
+    only).
+
+Don't crawl the filesystem for other copies. If `kcmd` is not installed in Step
+1 (and no user-confirmed `./kcmd` applies):
+
+1.  **Always prompt the user before installing — never auto-install silently.**
+    Never run `npm install` before asking the user first, never write a stand-in
+    `kcmd` script or alias, and never call Knowledge Catalog APIs
+    (`gcloud dataplex`, REST, or MCP writes) directly to work around a missing
+    CLI.
+2.  **State at the very top of your reply** that the Knowledge Catalog CLI
+    (`kcmd`) isn't installed and that nothing has been created or published yet.
+    Offer to install the official scoped npm package `@google-cloud/kcmd` (or
+    share `npm install -g @google-cloud/kcmd`), and **never** run or suggest the
+    unscoped `npm install kcmd`, `npx kcmd`, `pip install kcmd`, or unrelated
+    setup skills.
+3.  **Prepare the Gate 1 plan in the same reply** (grounded in local files, in
+    plain product language without raw CLI syntax) and ask whether to install
+    `@google-cloud/kcmd` alongside approving the plan.
+4.  **Only after the user confirms installing `kcmd`** (or confirms they
+    installed it themselves): if they asked you to install it and
+    `npm --version` succeeds, run `npm install -g @google-cloud/kcmd` and verify
+    with `kcmd --version` (or `<npm prefix -g>/bin/kcmd` / `\kcmd.cmd` on
+    Windows if IDE `PATH` omits global npm); if the global folder isn't
+    writable, fall back to
+    `npm install --prefix <user-local-dir> -g @google-cloud/kcmd`
+    (`"$HOME/.local"` -> `"$HOME/.local/bin/kcmd"` on macOS/Linux;
+    `"$env:USERPROFILE\.local"` in PowerShell or `"%USERPROFILE%\.local"` in
+    `cmd` -> `<user-local-dir>\kcmd.cmd` on Windows) and use that exact path on
+    every later `kcmd` call. Resume from the approved step without asking them
+    to repeat their prompt. If the npm install fails (e.g., offline), report the
+    failure in one line and stop without writing files.
+
+--------------------------------------------------------------------------------
+
 ## 1. Workspace files on disk
 
 After `kcmd init --entry-group <P>.<L>.<ID> --format okf` (and `kcmd pull` if
@@ -77,7 +133,7 @@ layout: okf
 
 ## 2. Commands
 
-*(In every command below, substitute the exact `kcmd` path resolved in
+*(In every command below, substitute the exact `kcmd` path resolved in §0 /
 `SKILL.md` Step 0, e.g. `kcmd`, `"$HOME/.local/bin/kcmd"`, or user-confirmed
 `./kcmd`.)*
 
