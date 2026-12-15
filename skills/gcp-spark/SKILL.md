@@ -17,7 +17,7 @@ description: |
   - Troubleshooting failed Spark jobs or Dataproc batches (use @skill:gcp-spark-troubleshooting).
 license: Apache-2.0
 metadata:
-  version: v41
+  version: v44
   publisher: google
 ---
 
@@ -181,6 +181,15 @@ metadata:
         Initialize **Local Python** notebooks / Spark Connect with the two cells
         from step 1. Refer to `references/gcloud_dataproc.md` for detailed
         configuration.
+    *   **Isolate Slow Tasks in Dedicated Notebook Cells**: In notebooks
+        (`.ipynb`), put expensive operations that actually execute or
+        materialize work (e.g., `model.fit(...)` / ML training, hyperparameter
+        tuning, table writes, or heavy joins/aggregations that are materialized
+        or cached with an action) in their own cell, separate from downstream
+        evaluation, explainability, prediction formatting, and plotting, so a
+        bug in post-processing can be fixed and re-run in the live kernel
+        without repeating the slow job. Do **not** add extra materialization or
+        `.cache()` calls solely to isolate lazy transformations.
     *   **Production Logging**: In standalone production PySpark batch jobs and
         scripts (`.py`), you MUST use the standard Python `logging` module
         instead of `print()` statements for job lifecycle, progress, and record
@@ -287,6 +296,20 @@ Before submitting a job, verify:
     perform transformations, aggregations (`groupBy().agg()`), or data reduction
     (`limit()`, `sample()`) in Spark before converting small summaries to Pandas
     for plotting or display.
+-   [ ] **Avoid `.show()` truncation on catalog & summary queries**: PySpark's
+    `.show()` defaults to `n=20, truncate=True`, so bare `.show()` and even
+    `.show(truncate=False)` cap output at 20 rows (behind an easy-to-miss
+    `only showing top 20 rows` footer) and `truncate=True` clips values at 20
+    characters. Small driver-side catalog metadata listings (`SHOW NAMESPACES`,
+    `SHOW TABLES`, `SHOW CATALOGS`, `DESCRIBE`) are exempt from the raw-data
+    `.collect()` restriction: collect the full result once (e.g.,
+    `rows = df.collect()`, then iterate `rows` in Python) or narrow with `LIKE`
+    / `.filter(...)` for very large catalogs. For bounded aggregated summaries
+    where complete results are expected, pass an explicit row limit and
+    `truncate=False`, and treat an `only showing top N rows` footer or
+    `len(rows) == limit` (when using `.limit(N).collect()`, which emits no
+    footer) as incomplete: raise the limit or filter before concluding objects
+    or groups are absent. Preserve driver-memory safety for large data tables.
 -   [ ] **No inline pip install in Spark batch/script jobs**: NEVER run pip
     install or subprocess package installations inside PySpark batch scripts
     (the `%pip install` setup cell in generated notebooks is exempt). Pass
