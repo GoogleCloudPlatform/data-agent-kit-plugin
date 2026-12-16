@@ -17,28 +17,31 @@
 #   - Primary GCP Destinations: Oracle Database@Google Cloud, Oracle Self-Managed, AlloyDB for PostgreSQL, Spanner
 #
 # - Source Database: HBase
-#   - Primary GCP Destinations: Bigtable
+#   - Primary GCP Destinations: Bigtable Enterprise / Enterprise Plus
 #
 # - Source Database: Amazon DynamoDB
-#   - Primary GCP Destinations: Bigtable, Spanner
+#   - Primary GCP Destinations: Bigtable Enterprise / Enterprise Plus, Spanner
 #
 # - Source Database: Apache Cassandra
-#   - Primary GCP Destinations: Bigtable, Spanner
+#   - Primary GCP Destinations: Bigtable Enterprise / Enterprise Plus, Spanner
 #
 # - Source Database: Redis / Valkey
-#   - Primary GCP Destinations: Memorystore for Valkey
+#   - Primary GCP Destinations: Memorystore for Valkey, Bigtable Enterprise Plus (cache + persistent KV consolidation)
 #
 # - Source Database: Memcached
-#   - Primary GCP Destinations: Memorystore for Valkey
+#   - Primary GCP Destinations: Memorystore for Valkey, Bigtable Enterprise Plus (cache + persistent KV consolidation)
 #
 # - Source Database: Aerospike
-#   - Primary GCP Destinations: Bigtable, Memorystore for Valkey
+#   - Primary GCP Destinations: Bigtable Enterprise / Enterprise Plus, Memorystore for Valkey
 #
 # - Source Database: MongoDB / Amazon DocumentDB / Azure CosmosDB
 #   - Primary GCP Destinations: Firestore, Spanner
 #
 # - Source Database: Neo4j / Amazon Neptune / Aerospike Graph
 #   - Primary GCP Destinations: Spanner Graph
+#
+# - Source Database: Greenfield Key-Value / Wide-Column (No existing source database)
+#   - Primary GCP Destinations: Bigtable Enterprise / Enterprise Plus
 # ===================================================================================================
 
 # Source: MySQL
@@ -467,34 +470,55 @@ source_recommendations {
   discovery_questions: [
     "What distribution of HBase?",
     "What is the database size, number of nodes, CPU and disk per cluster, and hardware configuration?",
-    "Are coprocessors being used, and for what purpose?"
+    "Are coprocessors being used, and for what purpose?",
+    "Do you require sub-millisecond (<1ms) point-read latency or hotspot mitigation?",
+    "Do you have long-term archival storage, extended backup retention, or analytical SQL query requirements?"
   ]
   recommendations {
     selection_criteria: [
-      "Looking to move from self managed to fully managed",
-      "HBase compatible key-value store suitable for all your application",
-      "Cost sensitive app with high write throughput & large data volumes",
-      "Storage-driven apps needing low cost storage with moderate to high read/write throughput"
+      "Looking to move from self-managed HBase to a fully managed service",
+      "HBase API compatibility needed for minimal application code changes",
+      "Single-digit millisecond read/write latency is sufficient",
+      "Cost-sensitive app with high throughput and large data volumes needing SSD, HDD, or standard tiered storage"
     ]
-    primary_destination: BIGTABLE
+    primary_destination: BIGTABLE_ENTERPRISE
     migration_complexity: [
-      "Tools for assessment and migration.",
-      "Support for live & offline migrations",
-      "Direct import tools from HBase to Bigtable",
-      "Ability to migrate coprocessor functionality"
+      "Low complexity for HBase API workloads with minimal code changes",
+      "Supported by HBase replication (live), Dataflow / direct import tools (offline), and the Bigtable migration agent skill",
+      "Ability to migrate coprocessor functionality (e.g., via Continuous Materialized Views or application logic)"
     ]
-    best_when: "For customers running HBase, Bigtable is the ideal migration destination, offering a seamless path to modernization with its native support for the HBase API. This allows customers the ability to migrate existing applications with minimal code changes while eliminating the operational burden of managing complex HBase clusters. By moving to a fully managed platform, you gain virtually infinite scaling with single-digit millisecond latency, an up to 99.999% SLA with no maintenance downtime, and a lower TCO at any scale, driven by a native autoscaler and flexible SSD/HDD storage options."
+    best_when: "For customers running HBase who want minimal code changes and single-digit millisecond latency, Cloud Bigtable Enterprise is the ideal migration destination. Its native support for the Apache HBase API eliminates cluster management overhead while delivering linear scaling, up to 99.999% SLA with no maintenance downtime, and lower TCO via autoscaling and flexible SSD, HDD, and tiered storage."
     benefits: [
-      "Fully managed key-value DB",
-      "Support for HBase APIs",
-      "Lower TCO at any scale",
-      "Single digit millisecond read and write latencies",
-      "Multi-writer support",
-      "Virtually infinite scaling including writes",
-      "Global replication and 99.999% SLA",
-      "Autoscaler to reduce costs",
+      "Fully managed wide-column key-value database",
+      "Native support for Apache HBase APIs",
+      "Lower TCO at any scale with native autoscaling",
+      "Single-digit millisecond read and write latencies",
+      "Multi-primary global replication and up to 99.999% SLA",
       "No maintenance downtime",
-      "Low storage costs with both SSD and HDD"
+      "Low storage costs across SSD, HDD, and tiered archival storage",
+      "Read-only GoogleSQL, Continuous Materialized Views, and Data Boost"
+    ]
+  }
+  recommendations {
+    selection_criteria: [
+      "Migrating from HBase and needing sub-millisecond (<1ms) point-read latency, high point-read throughput, or hotspot mitigation via the in-memory tier",
+      "Open to using native Bigtable client libraries for in-memory tier reads (check current docs for supported clients and eligibility)",
+      "OR requires other Enterprise Plus capabilities: higher-density tiered archival storage, Data Boost SQL or archival-tier analytics, microsecond timestamps, or extended backup retention"
+    ]
+    primary_destination: BIGTABLE_ENTERPRISE_PLUS
+    migration_complexity: [
+      "Low complexity for HBase API workloads using non-in-memory Enterprise Plus features",
+      "Medium complexity when adopting the in-memory tier (requires migrating reads from the legacy HBase client to a supported native Bigtable client library)",
+      "Supported by HBase replication, direct import tools, and the Bigtable migration agent skill"
+    ]
+    best_when: "For demanding HBase workloads that need sub-millisecond (<1ms) point-read latency and hotspot mitigation via the RDMA-backed in-memory tier, higher-density tiered archival storage, Data Boost SQL/archival analytics, microsecond timestamps, or extended backup retention. Enterprise Plus unifies RAM, persistent SSD, and archival storage behind a single API with automatic vertical and horizontal scaling."
+    benefits: [
+      "All the benefits of Cloud Bigtable Enterprise",
+      "RDMA-backed in-memory tier for <1ms point-read latency, hotspot mitigation, and built-in cache coherence without a separate cache layer",
+      "Automatic vertical and horizontal scaling for point-read traffic surges",
+      "Higher-density tiered archival storage (2x Enterprise)",
+      "Advanced Data Boost analytics (GoogleSQL queries and HDD/tiered storage reads)",
+      "Microsecond timestamps and extended backup retention with configurable backup cluster placement"
     ]
   }
 }
@@ -503,54 +527,75 @@ source_recommendations {
 source_recommendations {
   source: DYNAMODB
   discovery_questions: [
-    "What is the read/write workload ratio?",
-    "What are the latency requirements?",
+    "What is the read/write workload ratio, and are you using DynamoDB Accelerator (DAX) or an external cache?",
+    "What are the latency requirements (single-digit ms vs. sub-millisecond <1ms point reads) and do you experience hotspots?",
     "What capacity mode: on-demand or provisioned capacity?",
-    "Are secondary indexes being used?",
-    "Are multi-row transactions being used?",
+    "Are secondary indexes (strongly consistent vs. eventually consistent) being used?",
+    "Are multi-row ACID transactions being used?",
     "Are Global Tables being used?"
   ]
   recommendations {
     selection_criteria: [
-      "High write ratio (for Clickstream or Time Series style workloads)",
-      "Large storage volume, needing low cost storage",
-      "Flexible schema",
-      "Multi-primary eventually consistent writes",
-      "Multi-region write latency sensitive and using DynamoDB Global Tables"
+      "High write ratio or balanced high-throughput key-value, clickstream, or time-series workloads",
+      "Large storage volume needing low-cost SSD, HDD, or standard tiered storage",
+      "Flexible schema with key-based lookups (optional asynchronous secondary indexes via Continuous Materialized Views and read-only GoogleSQL)",
+      "Single-digit millisecond latency is sufficient",
+      "Multi-primary eventually consistent writes (DynamoDB Global Tables equivalent) or cluster-level read-your-writes consistency"
     ]
-    primary_destination: BIGTABLE
+    primary_destination: BIGTABLE_ENTERPRISE
     migration_complexity: [
-      "Heterogeneous migration",
-      "Application code conversion required"
+      "Heterogeneous migration with application code conversion",
+      "Open-source DynamoDB to Bigtable Migration Utility (Bigtable Data Bridge) for automated export and Dataflow import"
     ]
-    best_when: "Customers are looking for similar access patterns including retrieving data via a unique key that is identical in both systems.  Application logic designed for DynamoDB's key-based lookups translates naturally to Bigtable's row key model. This conceptual alignment means the migration effort is less about re-architecting the application's core logic and more about adapting to a platform designed for superior scale and performance, building upon the familiar principles of a wide-column, key-value data store."
+    best_when: "For DynamoDB workloads with high write throughput, large storage volumes, flexible schemas, or eventually consistent Global Tables where single-digit millisecond latency is sufficient. DynamoDB's key-based lookups translate naturally to Bigtable's row-key model while delivering linear scaling, lower TCO, and up to 99.999% SLA."
     benefits: [
-      "Virtually infinite scaling including writes",
-      "Single digit millisecond read and write latencies",
-      "Flexible single or multi-replica deployment",
-      "Low storage costs with both SSD and HDD",
-      "Lower TCO for most workloads"
+      "Virtually infinite linear scaling including writes",
+      "Single-digit millisecond read and write latencies",
+      "Flexible single- or multi-region replication with up to 99.999% SLA",
+      "Low storage costs across SSD, HDD, and tiered archival storage",
+      "Read-only GoogleSQL, Continuous Materialized Views, and Data Boost",
+      "Lower TCO for high-throughput and storage-heavy workloads"
     ]
   }
   recommendations {
     selection_criteria: [
-      "High read ratio",
-      "Application leverages advanced database capabilities (indexes, composite keys, typed values, constraints, JSON, views, ACID transactions, SQL)",
-      "Need strong and/or eventual consistency options for reads",
-      "Need replication with strong consistency guarantees"
+      "Using DynamoDB + DAX (or a separate Redis/Memcached cache) and want to consolidate cache and persistent storage into one unified database",
+      "High point-read throughput, sub-millisecond (<1ms) point-read latency, or hotspot mitigation on large persistent datasets (check current docs for in-memory tier client and routing eligibility)",
+      "OR requires other Enterprise Plus capabilities: higher-density tiered archival storage, Data Boost SQL or archival-tier analytics, microsecond timestamps, or extended backup retention"
+    ]
+    primary_destination: BIGTABLE_ENTERPRISE_PLUS
+    migration_complexity: [
+      "Heterogeneous migration with application code conversion to a supported native Bigtable client library",
+      "Open-source DynamoDB to Bigtable Migration Utility (Bigtable Data Bridge) for data migration",
+      "Simplifies architecture by eliminating DynamoDB DAX or a separate caching tier"
+    ]
+    best_when: "For DynamoDB + DAX workloads or latency-sensitive, high point-read applications (such as AdTech, ML feature serving, personalization, and fraud detection) that need sub-millisecond (<1ms) read latency and hotspot mitigation over large persistent datasets without operating a separate cache layer."
+    benefits: [
+      "All the benefits of Cloud Bigtable Enterprise",
+      "Replaces DynamoDB + DAX with a unified RAM + SSD + archival database and built-in cache coherence",
+      "RDMA-backed in-memory tier for <1ms point-read latency, hotspot mitigation, and automatic vertical + horizontal scaling",
+      "Higher-density tiered archival storage, Data Boost SQL/archival analytics, microsecond timestamps, and extended backup retention"
+    ]
+  }
+  recommendations {
+    selection_criteria: [
+      "Requires multi-row ACID transactions, strongly consistent secondary indexes, relational constraints, or full read/write SQL (DML, JOINs)",
+      "Needs strongly consistent reads and replication across multiple regions",
+      "Application leverages relational or multi-model capabilities (strongly consistent indexes, typed columns, JSON, full-text/vector search, graph)"
     ]
     primary_destination: SPANNER
     migration_complexity: [
       "Heterogeneous migration",
       "Application code conversion required"
     ]
-    best_when: "For DynamoDB users, migrating to Spanner is a strategic modernization that provides a significant upgrade in database capabilities for roughly half the cost. This move allows customers the ability to evolve from a NoSQL K/V store to a globally distributed multi-model database that unlocks advanced features not native to DynamoDB."
+    best_when: "For DynamoDB users who need multi-row ACID transactions, strongly consistent secondary indexes, full relational SQL, or multi-region strong consistency. Migrating to Spanner modernizes a NoSQL key-value store into a globally distributed multi-model database with up to 99.999% SLA at roughly half the cost of DynamoDB for many workloads."
     benefits: [
       "Virtually infinite scaling including writes",
-      "Advanced database capabilities (e.g. SQL query, indexes, transactions, ACID, and typed values)",
-      "Single digit milliseconds regional read and write latencies (strongly consistent)",
+      "Full relational and multi-model capabilities (read/write SQL, strongly consistent indexes, multi-row ACID transactions, typed values)",
+      "Single-digit millisecond regional read and write latencies (strongly consistent)",
       "Single-region and multi-region strong consistency",
-      "1/2 cost of DynamoDB"
+      "Up to 99.999% SLA with no maintenance downtime",
+      "1/2 cost of DynamoDB for many workloads"
     ]
   }
 }
@@ -559,57 +604,76 @@ source_recommendations {
 source_recommendations {
   source: CASSANDRA
   discovery_questions: [
-    "What is the read/write workload ratio?",
-    "What are the latency requirements?",
-    "Are secondary indexes being used?",
-    "Are strong consistency reads needed?",
-    "How many replicas are needed?",
-    "What is the quorum consistency?",
-    "What is the data volume?",
+    "What is the read/write workload ratio, and are you running an external cache in front of Cassandra or ScyllaDB?",
+    "What are the latency requirements (single-digit ms vs. sub-millisecond <1ms point reads) and do you experience hot partitions?",
+    "Are secondary indexes (strongly consistent vs. eventually consistent) being used?",
+    "Are strong consistency reads or multi-row ACID transactions needed?",
+    "How many replicas are needed and what is your quorum consistency?",
+    "What is the data volume and archival/retention requirement?",
     "Do you need CQL querying dialect?"
   ]
   recommendations {
     selection_criteria: [
-      "High write ratio (for Clickstream or Time Series style workloads)",
-      "Large storage volume, needing low cost storage",
-      "Flexible schema",
-      "Multi-primary eventually consistent writes",
-      "Multi-region write latency sensitive"
+      "High write ratio or large-scale wide-column workloads (e.g., time-series, clickstream, IoT, messaging)",
+      "Large storage volume needing low-cost SSD, HDD, or standard tiered storage",
+      "Flexible wide-column schema with multi-primary eventually consistent writes (or cluster-level read-your-writes consistency)",
+      "Single-digit millisecond latency is sufficient",
+      "Multi-region write-latency sensitive"
     ]
-    primary_destination: BIGTABLE
+    primary_destination: BIGTABLE_ENTERPRISE
     migration_complexity: [
-      "Heterogeneous migration",
-      "Application code conversion required"
+      "Low-to-medium complexity using open-source Cassandra-to-Bigtable tools: wire-compatible CQL proxy adapter (minimal driver changes, works with ZDM Proxy for zero-downtime migration) or Cassandra-to-Bigtable Java client",
+      "Optional native Bigtable client rewrite for full feature access and peak performance"
     ]
-    best_when: "When users want to maintain a familiar architecture. Both are wide-column NoSQL databases, meaning the core concepts of schema design and key-based access patterns are highly transferable, simplifying the transition. The primary driver for migrating is to move from a self-managed cluster to a fully managed, auto-scaling service. This allows you to offload the complexities of maintenance and tuning, while gaining Bigtable’s consistent single-digit millisecond latency and a lower total cost of ownership at virtually any scale."
+    best_when: "When users want to maintain a familiar wide-column NoSQL architecture while moving from self-managed Cassandra or ScyllaDB to a fully managed, autoscaling service with single-digit millisecond latency and lower TCO. Open-source CQL proxy and Java client tools simplify migration with minimal downtime."
     benefits: [
-      "Virtually infinite scaling including writes",
-      "Single digit milliseconds read and write latency",
-      "Flexible single or multi-replica deployment",
-      "Low storage costs with both SSD and HDD",
-      "Lower TCO for most workloads"
+      "Virtually infinite linear scaling including writes",
+      "Single-digit millisecond read and write latency",
+      "Flexible single- or multi-region replication with up to 99.999% SLA and no maintenance downtime",
+      "Low storage costs across SSD, HDD, and tiered archival storage",
+      "Read-only GoogleSQL, Continuous Materialized Views, and Data Boost",
+      "Open-source CQL proxy adapter and Java client to streamline migration",
+      "Lower TCO for most high-throughput wide-column workloads"
     ]
   }
   recommendations {
     selection_criteria: [
-      "High read ratio",
-      "Application leverages advanced database capabilities (indexes, composite keys, typed values, constraints, JSON, views, ACID transactions, SQL)",
-      "Use SQL API",
-      "Need strong and/or eventual consistency options for reads",
-      "Need replication with strong consistency guarantees"
+      "Migrating from Cassandra or ScyllaDB (especially with an external Redis/Memcached cache) and needing sub-millisecond (<1ms) point-read latency, high point-read throughput, or hotspot mitigation (check current docs for in-memory tier client and routing eligibility)",
+      "OR requires other Enterprise Plus capabilities: higher-density tiered archival storage, Data Boost SQL or archival-tier analytics, microsecond timestamps, or extended backup retention"
+    ]
+    primary_destination: BIGTABLE_ENTERPRISE_PLUS
+    migration_complexity: [
+      "Low-to-medium complexity via the Cassandra-to-Bigtable CQL proxy adapter for non-in-memory Enterprise Plus features",
+      "Medium complexity when adopting the in-memory tier (requires routing reads through a supported native Bigtable client library)"
+    ]
+    best_when: "For demanding Cassandra or ScyllaDB workloads needing sub-millisecond (<1ms) point-read latency, hotspot mitigation, or consolidation of an external caching tier with persistent wide-column storage. Bigtable Enterprise Plus adds an RDMA-backed in-memory tier with automatic vertical and horizontal scaling, higher-density tiered storage, Data Boost SQL/archival analytics, and extended backup retention."
+    benefits: [
+      "All the benefits of Cloud Bigtable Enterprise",
+      "RDMA-backed in-memory tier for <1ms point-read latency, hotspot mitigation, and built-in cache coherence",
+      "Eliminates separate Redis/Memcached caching tiers fronting Cassandra or ScyllaDB",
+      "Automatic vertical and horizontal scaling for point-read surges",
+      "Higher-density tiered archival storage, Data Boost SQL/archival analytics, microsecond timestamps, and extended backup retention"
+    ]
+  }
+  recommendations {
+    selection_criteria: [
+      "Needs multi-row ACID transactions, strongly consistent secondary indexes, relational constraints, or full read/write SQL (DML, JOINs)",
+      "Needs multi-region strong consistency for reads and replication",
+      "Needs unified multi-model capabilities (relational SQL, full-text search, graph, vector search, columnar HTAP) with a native first-party Cassandra-compatible CQL interface"
     ]
     primary_destination: SPANNER
     migration_complexity: [
       "Low complexity",
       "Near lift-and-shift migration using Spanner's native Cassandra-compatible interface (CQL and wire protocol support) with minimal application changes"
     ]
-    best_when: "When users are looking to gain capabilities that are fundamentally impossible with a NoSQL architecture. The primary driver is upgrading from eventual consistency to Spanner's global, fully ACID-compliant transactions, which ensures absolute data integrity and simplifies application development. A key advantage of this modernization is Spanner's unified multi-model platform, allowing you to combine relational (SQL), full-text search, graph, and vector search queries directly on your live transactional data. This eliminates the need for separate specialized databases and complex data pipelines. Furthermore, the columnar storage engine in Spanner, which enables true HTAP (Hybrid Transactional/Analytical Processing) allows you to run fast, real-time analytical queries directly on your transactional data, a capability far beyond Cassandra's scope. The transition is also more practical than ever, as Spanner's native Cassandra interface allows developers to reuse their CQL queries and client libraries, minimizing code refactoring while eliminating the operational burden of Cassandra with a fully managed service."
+    best_when: "When users are looking to upgrade from eventual consistency to global, multi-row ACID transactions and multi-region strong consistency while keeping CQL compatibility. Spanner's unified multi-model platform combines relational SQL, full-text search, graph, vector search, and columnar HTAP directly on live transactional data, with a native Cassandra interface that minimizes code refactoring."
     benefits: [
       "Virtually infinite scaling including writes",
-      "Single digit milliseconds regional read and write latencies",
+      "Single-digit millisecond regional read and write latencies",
       "Single-region and multi-region strong consistency",
-      "Advanced database capabilities (e.g. SQL query, indexes, transactions, ACID, and typed values)",
-      "Lower TCO for most workloads"
+      "Full relational and multi-model capabilities (read/write SQL, strongly consistent indexes, multi-row ACID transactions, graph, full-text/vector search)",
+      "Native first-party Cassandra-compatible CQL wire protocol",
+      "Up to 99.999% SLA with no maintenance downtime"
     ]
   }
 }
@@ -625,7 +689,8 @@ source_recommendations {
     "Which version of Redis/Valkey?",
     "Are you using clustering?",
     "What is the read/write throughput?",
-    "Size of data stored in cache?"
+    "Size of data stored in cache?",
+    "Are you using Redis/Valkey for rich in-memory data structures (e.g., sorted sets, pub/sub, Lua, session state) or strictly as a read-through point-read cache fronting a large persistent key-value database (or Redis on Flash / AWS MemoryDB)?"
   ]
   recommendations {
     selection_criteria: [
@@ -663,6 +728,25 @@ source_recommendations {
       "Valkey supports up to 14.5TB data in cache"
     ]
   }
+  recommendations {
+    selection_criteria: [
+      "Secondary recommendation — ONLY for consolidating a read-through cache with a large persistent key-value store (use Memorystore for Valkey for standalone caching, session state, or Redis data structures)",
+      "Using Redis/Valkey (or AWS MemoryDB / Redis on Flash) strictly as a read-through point-read cache in front of a large persistent key-value database without needing RESP protocol, Lua, pub/sub, or sorted sets",
+      "Dataset is too large for pure RAM to be cost-effective, requiring unified RAM + SSD + archival storage (check current docs for in-memory tier client and routing eligibility)"
+    ]
+    primary_destination: BIGTABLE_ENTERPRISE_PLUS
+    migration_complexity: [
+      "Heterogeneous consolidation: removes separate cache logic and routes point reads to a Bigtable Enterprise Plus in-memory app profile using a supported native client library",
+      "Minimal changes if already on Bigtable with a supported native client — enable the in-memory tier and switch to an in-memory app profile"
+    ]
+    best_when: "Only when Redis or Valkey is used strictly as a simple key-value read cache fronting a large persistent store (such as Bigtable) or replacing a hybrid RAM+Flash store without Redis-specific data structures. Cloud Bigtable Enterprise Plus consolidates cache and persistent storage into a single API with <1ms point-read latency, hotspot mitigation, built-in cache coherence, and automatic vertical + horizontal scaling."
+    benefits: [
+      "Consolidates separate cache and persistent NoSQL database into one unified service and API",
+      "Built-in cache coherence — eliminates manual cache invalidation pipelines",
+      "RDMA-backed in-memory tier for <1ms point-read latency, hotspot mitigation, and automatic vertical + horizontal scaling",
+      "Unified hybrid storage across RAM, SSD, and higher-density tiered archival storage"
+    ]
+  }
 }
 
 # Source: Memcached
@@ -671,20 +755,21 @@ source_recommendations {
   discovery_questions: [
     "What is the read/write throughput?",
     "How many nodes?",
-    "Size of data stored in Memcached?"
+    "Size of data stored in Memcached?",
+    "Is Memcached used as a standalone cache or strictly as a read cache fronting a large persistent key-value database you want to consolidate?"
   ]
   recommendations {
     selection_criteria: [
       "Moving to the cloud?",
       "Moving from self managed to fully managed?",
-      "Looking for a next-gen engine to replace deprecated Memcached"
+      "Looking for a next-gen standalone in-memory cache engine to replace deprecated Memcached"
     ]
     primary_destination: MEMORYSTORE_FOR_VALKEY
     migration_complexity: [
       "Medium complexity migration.",
       "Requires updating application code to use a Valkey- or Redis-compatible client library (RESP protocol) instead of Memcached protocol."
     ]
-    best_when: "For customers running Memcached, Memorystore for Valkey is the recommended migration path as the Memcached service is being deprecated. Valkey serves as our next-generation engine, providing a modern, fully open-source in-memory solution."
+    best_when: "For customers running Memcached as a standalone in-memory cache, Memorystore for Valkey is the recommended migration path as the Memcached service is being deprecated. Valkey serves as our next-generation engine, providing a modern, fully open-source in-memory solution."
     benefits: [
       "Fully open source engine with no vendor lock-in.",
       "Zero-downtime horizontal and vertical scaling (from 1.25 GB instances to 27.5TB clusters).",
@@ -695,43 +780,81 @@ source_recommendations {
       "Persistence options including RDB snapshots and AOF (Append Only File)."
     ]
   }
+  recommendations {
+    selection_criteria: [
+      "Secondary recommendation — ONLY for consolidating a read-through cache with a large persistent key-value store (use Memorystore for Valkey for standalone in-memory caching)",
+      "Using Memcached purely as a read-through key-value cache in front of Bigtable or another large persistent KV store to eliminate separate cache infrastructure and invalidation drift (check current docs for in-memory tier client and routing eligibility)"
+    ]
+    primary_destination: BIGTABLE_ENTERPRISE_PLUS
+    migration_complexity: [
+      "Medium complexity if migrating from another backing store; minimal changes if already on Bigtable with a supported native client (remove Memcached layer and route reads to an in-memory app profile)"
+    ]
+    best_when: "Only when Memcached fronts a large persistent key-value database (such as Bigtable) for sub-millisecond point reads and hotspot mitigation. Cloud Bigtable Enterprise Plus removes the separate cache tier while providing <1ms point-read latency, built-in cache coherence, and automatic vertical + horizontal scaling."
+    benefits: [
+      "Eliminates standalone cache management and cache-invalidation drift",
+      "Unified RAM, SSD, and higher-density tiered archival storage behind one API",
+      "RDMA-backed in-memory tier with <1ms point-read latency, hotspot mitigation, and automatic vertical + horizontal scaling"
+    ]
+  }
 }
 
 # Source: Aerospike
 source_recommendations {
   source: AEROSPIKE
   discovery_questions: [
-    "How large is the data?",
-    "What are latency requirements?",
+    "How large is the data and does it need durable disk persistence (e.g., Aerospike Hybrid Memory Architecture) or is it an ephemeral cache?",
+    "What are the latency requirements (single-digit ms vs. sub-millisecond <1ms point reads) and do you experience hot-key spikes?",
     "Is multi-region or multi-writer deployment required?",
-    "What are availability requirements?"
+    "What are the availability requirements?"
   ]
   recommendations {
     selection_criteria: [
-      "Looking to move from self managed to fully managed",
-      "Data needs to be persisted",
-      "Data volume makes in-memory options cost-prohibitive",
-      "Does not require sub-millisecond latencies"
+      "Looking to move from self-managed Aerospike to a fully managed service",
+      "Data needs to be durably persisted on disk",
+      "Data volume makes pure in-memory options cost-prohibitive",
+      "Single-digit millisecond latency is sufficient (does not require sub-millisecond read latency)"
     ]
-    primary_destination: BIGTABLE
+    primary_destination: BIGTABLE_ENTERPRISE
     migration_complexity: [
-      "Heterogeneous migration",
-      "Application code conversion required"
+      "Heterogeneous migration with application code conversion",
+      "Open-source Aerospike-to-Bigtable migration tools (adapter library, Dataflow backup import, and Kafka Connect sink for minimal/zero-downtime XDR migration)"
     ]
-    best_when: "Bigtable is a great destination for Aerospike workloads as it delivers single-digit millisecond latency and with significantly lower TCO and reduced risk of a fully managed, auto-scaling platform. You get matching performance while completely eliminating the operational overhead of managing complex clusters."
+    best_when: "For persistent, large-scale Aerospike workloads where single-digit millisecond latency is sufficient or multi-region replication with up to 99.999% SLA is required. Cloud Bigtable Enterprise eliminates cluster management and manual rebalancing while delivering consistent single-digit millisecond latency, linear scaling, and lower TCO."
     benefits: [
-      "Fully managed experience and reduced risk and TCO",
-      "Open-source compatibility with no lock-in",
-      "Single digit millisecond read and write latency",
-      "Globally replicated and up to 99.999% SLA",
-      "Low storage cost and native autoscaler to reduce cost"
+      "Fully managed experience with reduced operational risk and lower TCO",
+      "Disaggregated compute and storage with fast rebalancing and high durability",
+      "Single-digit millisecond read and write latency",
+      "Globally replicated with up to 99.999% SLA and no maintenance downtime",
+      "Low storage costs across SSD, HDD, and tiered archival storage plus native autoscaling",
+      "Open-source Aerospike migration tools for minimal/zero-downtime migration"
+    ]
+  }
+  recommendations {
+    selection_criteria: [
+      "Migrating from Aerospike Hybrid Memory Architecture (HMA) or persistent high-throughput Aerospike deployments",
+      "Needs BOTH durable persistent storage AND sub-millisecond (<1ms) point-read latency or hotspot mitigation (check current docs for in-memory tier client and routing eligibility)",
+      "OR requires other Enterprise Plus capabilities: higher-density tiered archival storage, Data Boost SQL or archival-tier analytics, microsecond timestamps, or extended backup retention"
+    ]
+    primary_destination: BIGTABLE_ENTERPRISE_PLUS
+    migration_complexity: [
+      "Heterogeneous migration with application code conversion to a supported native Bigtable client library",
+      "Open-source Aerospike-to-Bigtable migration tools (adapter library, Dataflow backup import, and Kafka Connect sink) support minimal/zero-downtime XDR migration"
+    ]
+    best_when: "For Aerospike Hybrid Memory Architecture (HMA) workloads (such as AdTech bidding, user profiles, personalization, and fraud detection) that require both durable persistent storage and sub-millisecond (<1ms) point-read latency. Cloud Bigtable Enterprise Plus pairs an RDMA-backed in-memory tier with persistent SSD and archival storage under a single API with built-in cache coherence and automatic vertical + horizontal scaling."
+    benefits: [
+      "All the benefits of Cloud Bigtable Enterprise",
+      "Direct managed replacement for Aerospike Hybrid Memory Architecture (RAM + SSD + archival tiering in one service)",
+      "RDMA-backed in-memory tier for <1ms point-read latency, hotspot mitigation, and built-in cache coherence",
+      "Automatic vertical and horizontal scaling for point-read surges",
+      "Higher-density tiered archival storage, Data Boost SQL/archival analytics, microsecond timestamps, and extended backup retention",
+      "Open-source Aerospike migration tools for minimal/zero-downtime migration"
     ]
   }
   recommendations {
     selection_criteria: [
       "Moving from self managed to fully managed",
-      "Non-volatile storage is not required",
-      "Requires sub-millisecond latencies",
+      "Non-volatile large-scale disk storage is not required",
+      "Requires sub-millisecond read and write latencies (or rich in-memory data structures)",
       "Dataset is relatively small"
     ]
     primary_destination: MEMORYSTORE_FOR_VALKEY
@@ -739,7 +862,7 @@ source_recommendations {
       "Heterogeneous migration",
       "Application code conversion required"
     ]
-    best_when: "For Aerospike workloads used primarily as a high-speed cache where durable, persistent storage is not a requirement, Memorystore for Valkey is an excellent choice for modernization and cost reduction."
+    best_when: "For Aerospike workloads used primarily as a high-speed in-memory cache where durable large-scale persistence is not required (or where sub-millisecond writes and rich Redis/Valkey data structures are needed), Memorystore for Valkey is an excellent choice for modernization and cost reduction."
     benefits: [
       "Fully managed experience and reduced risk and TCO",
       "Open-source compatibility with no lock-in",
@@ -830,6 +953,58 @@ source_recommendations {
       "Achieve massive scale and performance by efficiently querying graphs with hundreds of billions of nodes, with optimizations for high-speed traversal even on highly connected data.",
       "Execute seamless multi-model queries by combining graph analytics with relational (SQL), full-text search, and vector search on a single, unified platform.",
       "Built on an enterprise-grade foundation that includes all of Spanner’s core benefits, such as its industry-leading 99.999% availability, zero-downtime operations, and deep integration with GCP services like IAM and BigQuery."
+    ]
+  }
+}
+
+# Source: Greenfield Key-Value / Wide-Column
+source_recommendations {
+  source: GREENFIELD_KEY_VALUE
+  discovery_questions: [
+    "What is the primary workload (e.g., time-series/IoT, AdTech bidding, fraud detection, ML feature serving, personalization, telemetry)?",
+    "What are the latency and throughput requirements (single-digit ms vs. sub-millisecond <1ms point reads, and hot-key/spiky traffic)?",
+    "What is the expected data volume and archival retention period?",
+    "What are the availability, multi-region replication, and analytical query requirements?"
+  ]
+  recommendations {
+    selection_criteria: [
+      "New wide-column or key-value workload (e.g., IoT, time-series, telemetry, clickstream, operational analytics, ML training/serving)",
+      "Large persistent storage with high read/write throughput",
+      "Single-digit millisecond latency is sufficient",
+      "Does not require multi-row ACID transactions or relational JOINs"
+    ]
+    primary_destination: BIGTABLE_ENTERPRISE
+    migration_complexity: [
+      "Greenfield deployment — no migration required",
+      "Free trial instance available for getting started"
+    ]
+    best_when: "For new high-throughput, large-scale key-value, time-series, IoT, operational analytics, or ML workloads where single-digit millisecond latency and flexible low-cost persistent storage (SSD, HDD, or standard tiered storage) meet your needs. Cloud Bigtable Enterprise scales linearly with zero maintenance downtime, autoscaling, GoogleSQL, Continuous Materialized Views, and up to 99.999% SLA."
+    benefits: [
+      "Fully managed, linearly scalable wide-column key-value store",
+      "Single-digit millisecond read and write latencies",
+      "Multi-region replication with up to 99.999% SLA and no maintenance downtime",
+      "Low storage costs across SSD, HDD, and tiered archival storage",
+      "Read-only GoogleSQL, Continuous Materialized Views, and Data Boost"
+    ]
+  }
+  recommendations {
+    selection_criteria: [
+      "New high-throughput key-value workload requiring sub-millisecond (<1ms) point-read latency or hotspot mitigation (e.g., AdTech bidding, fraud detection, personalization, online ML feature serving)",
+      "Wants unified hybrid storage (RAM + SSD + archival) without building and synchronizing a separate caching layer (check current docs for in-memory tier client and routing eligibility)",
+      "OR requires other Enterprise Plus capabilities: higher-density tiered archival storage, Data Boost SQL or archival-tier analytics, microsecond timestamps, or extended backup retention"
+    ]
+    primary_destination: BIGTABLE_ENTERPRISE_PLUS
+    migration_complexity: [
+      "Greenfield deployment — no migration required",
+      "Enable via Enterprise Plus SSD instance, cluster memory layer, and in-memory app profile (Console, gcloud, Admin API, Terraform, or KCC)"
+    ]
+    best_when: "For new real-time workloads (such as AdTech bidding, fraud detection, personalization, and ML feature serving) that demand sub-millisecond (<1ms) point-read latency, hotspot tolerance, and large persistent scale in one unified database. Cloud Bigtable Enterprise Plus delivers an RDMA-backed in-memory tier with automatic vertical and horizontal scaling, built-in cache coherence, higher-density tiered storage, Data Boost SQL/archival analytics, and extended backup retention."
+    benefits: [
+      "All the benefits of Cloud Bigtable Enterprise",
+      "RDMA-backed in-memory tier for <1ms point-read latency, hotspot mitigation, and built-in cache coherence",
+      "Automatic vertical and horizontal scaling for point-read surges",
+      "Unified hybrid storage from RAM to SSD to higher-density tiered archival storage via a single API",
+      "Advanced Data Boost analytics (GoogleSQL and HDD/tiered storage reads), microsecond timestamps, and extended backup retention"
     ]
   }
 }

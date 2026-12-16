@@ -10,7 +10,7 @@ description: >-
   existing databases, or troubleshooting active Database Migration Service (DMS) jobs.
 license: Apache-2.0
 metadata:
-  version: v2
+  version: v3
   publisher: google
   category: Databases
 ---
@@ -58,14 +58,15 @@ the optimal Google Cloud database recommendation.
 
 1.  **Consult Matrix & Formulate Recommendation (JiT):** Follow the Phase 2
     instructions in `references/onboarding_prompts.md` (or, when the user's
-    prompt already specifies the source database and workload requirements, skip
-    reading `references/onboarding_prompts.md` and read only the matching source
-    section in `references/recommendation_matrix.txt` via `view_file`
-    `StartLine`/`EndLine` — MySQL: `44-118`, PostgreSQL: `119-236`, SQL Server:
-    `237-305`, Oracle: `306-463`, HBase/DynamoDB/Cassandra: `464-616`,
-    Redis/Valkey/Memcached/Aerospike: `617-751`, MongoDB/DocumentDB/CosmosDB:
-    `752-797`, Neo4j/Neptune/Graph: `798-836` — to formulate a single primary
-    recommendation).
+    prompt already specifies the source database or greenfield workload
+    requirements, skip reading `references/onboarding_prompts.md` and read only
+    the matching `# Source:` section in `references/recommendation_matrix.txt`
+    via `view_file` `StartLine`/`EndLine` — MySQL: `47-121`, PostgreSQL:
+    `122-239`, SQL Server: `240-308`, Oracle: `309-466`,
+    HBase/DynamoDB/Cassandra: `467-680`, Redis/Valkey/Memcached/Aerospike:
+    `681-874`, MongoDB/DocumentDB/CosmosDB: `875-920`, Neo4j/Neptune/Graph:
+    `921-959`, Greenfield Key-Value/Wide-Column: `960-1011` — to formulate a
+    single primary recommendation).
 2.  **Deliver Recommendation:** Deliver the recommendation to the user, mapping
     destination codes to plain English, explaining the reasoning, and offering
     to help with provisioning.

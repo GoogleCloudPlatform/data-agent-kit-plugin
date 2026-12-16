@@ -39,9 +39,11 @@ You are in this phase when the user's request is open-ended and does not yet
 provide enough information to match a scenario in
 `references/recommendation_matrix.txt`. *A "complete picture" generally requires
 knowing: 1) Data model (e.g., relational, document, key-value, vector), 2)
-Primary workload (OLTP, OLAP, HTAP, vector search), 3) Scale, latency, and
-throughput requirements (e.g., QPS, vector count, number of dimensions, index
-size), 4) On-prem requirements and 5) Current database/migration context.*
+Primary workload (OLTP, OLAP, HTAP, vector search, caching), 3) Scale, latency,
+and throughput requirements (e.g., QPS, single-digit ms vs. sub-millisecond
+latency, hot-key spikes, vector count, number of dimensions, index size), 4)
+Storage tiering, retention, compliance, and on-prem requirements, and 5) Current
+database, caching, and migration context.*
 
 **Stay in this phase until you have gathered enough
 information to confidently recommend a database product with 90% confidence.**
@@ -138,8 +140,14 @@ identify the matching recommendation in `references/recommendation_matrix.txt`.
     MySQL setup."
 
 *   "I'm looking for a managed NoSQL database on GCP for a high-throughput (1M+
-    OPS), low-latency (<10ms) key-value store, primarily for time-series data
-    from IoT devices. We're migrating from on-prem HBase."
+    OPS), low-latency key-value store, primarily for time-series data from IoT
+    devices. We're migrating from on-prem HBase and want to keep HBase API
+    compatibility."
+
+*   "We're migrating a large Aerospike Hybrid Memory Architecture (HMA) fraud
+    detection and user profile workload. We need durable persistent storage with
+    sub-millisecond (<1ms) point-read latency, hotspot mitigation, and automatic
+    scaling without maintaining a separate caching layer."
 
 *   "I'm building a new mobile app and need a serverless NoSQL document database
     that's easy to use, handles real-time data synchronization with clients,
@@ -160,7 +168,8 @@ identify the matching recommendation in `references/recommendation_matrix.txt`.
 
     *   `ALLOYDB_FOR_POSTGRESQL` -> AlloyDB for PostgreSQL
     *   `ALLOYDB_OMNI` -> AlloyDB Omni
-    *   `BIGTABLE` -> Cloud Bigtable
+    *   `BIGTABLE_ENTERPRISE` -> Cloud Bigtable Enterprise
+    *   `BIGTABLE_ENTERPRISE_PLUS` -> Cloud Bigtable Enterprise Plus
     *   `CLOUD_SQL_FOR_MYSQL_ENTERPRISE` -> Cloud SQL for MySQL Enterprise
     *   `CLOUD_SQL_FOR_MYSQL_ENTERPRISE_PLUS` -> Cloud SQL for MySQL Enterprise
         Plus
@@ -223,22 +232,52 @@ modifications. Do NOT apply changes to production directly:
 
     -   When generating `gcloud` CLI commands or shell scripts, you MUST follow
         and apply these `gcloud` CLI rules:
-        *   Always use `gcloud beta` command group for database provisioning
-            (e.g., `gcloud beta <group> <resource> create`).
+        *   Prefer GA `gcloud` commands when the target command and flags are
+            generally available (for example, `gcloud bigtable instances
+            create`, `gcloud bigtable memory-layers`, and `gcloud bigtable
+            app-profiles`); use `gcloud beta` only when a command or flag is in
+            Beta.
         *   Validate leaf-level command syntax using `gcloud help
             <leaf_command>` prior to proposing commands.
         *   Explicitly append `--project=<PROJECT_ID>` and explicit location
-            flags (`--region`, `--zone`, `--location`, or `--config`).
+            flags (`--region`, `--zone`, `--location`, `--config`, or
+            service-specific equivalents such as Bigtable's repeatable
+            `--cluster-config=id=<CLUSTER_ID>,zone=<ZONE>,...` — never deprecated
+            `--cluster-zone`).
         *   Include `--dry-run` or `--validate-only` for pre-execution
             verification if supported by the command.
         *   Include custom label/tag flags (e.g.,
             `--labels=resource_generated_by=cloud_db_onboarding_skill`) on
-            generated `gcloud` provisioning commands.
+            generated `gcloud` provisioning commands **only when supported by
+            the leaf command**. Note: `gcloud bigtable instances create` does
+            **not** support `--labels` (it only accepts IAM resource `--tags` in
+            `<tag_key_id>=<tag_value_id>` or namespace format); use Terraform
+            `labels` on `google_bigtable_instance` when free-form resource
+            labels are required.
         *   Do NOT include `--quiet` (`-q`) flags in generated `gcloud` commands
             (commands are drafted for interactive user review).
         *   The skill MUST ONLY draft provisioning commands or code for user
             review and MUST NOT execute mutating/write infrastructure operations
             directly.
+    -   **Cloud Bigtable Editions & In-Memory Tier:**
+        *   Specify the Bigtable edition explicitly (`--edition=ENTERPRISE` or
+            `--edition=ENTERPRISE_PLUS` in `gcloud`; `edition = "ENTERPRISE"` or
+            `edition = "ENTERPRISE_PLUS"` in `google_bigtable_instance`).
+        *   To enable the **in-memory tier** (`ENTERPRISE_PLUS` with `SSD`
+            storage; check current Bigtable docs for eligibility, routing, and
+            supported client libraries), provision the instance, enable the
+            cluster memory layer, and configure an in-memory app profile:
+            *   **`gcloud`:** `gcloud bigtable instances create` (with
+                `--edition=ENTERPRISE_PLUS --cluster-storage-type=SSD`),
+                `gcloud bigtable memory-layers update <CLUSTER_ID>
+                --instance=<INSTANCE_ID> --enable`, and `gcloud bigtable
+                app-profiles create <APP_PROFILE_ID> --instance=<INSTANCE_ID>
+                --route-to=<CLUSTER_ID> --use-memory-layer`.
+            *   **Terraform:** `google_bigtable_instance` (`edition =
+                "ENTERPRISE_PLUS"`, `cluster { storage_type = "SSD" }`),
+                `google_bigtable_memory_layer`, and
+                `google_bigtable_app_profile` (`single_cluster_routing` +
+                `standard_isolation { memory_config {} }`).
     -   When creating or editing Terraform files or shell scripts, you MUST:
         *   Add a stamped header comment at the top of every generated file
             (e.g., `# Generated with cloud onboarding skills selector
