@@ -17,12 +17,59 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
-from typing import Optional
+from typing import Any, Optional
 import urllib.error
 import urllib.parse
 import urllib.request
+
+_SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9._:-]+$")
+_DTS_MANAGED_CLIENT_ID_RE = re.compile(
+    r"^433065040935-[A-Za-z0-9]+\.apps\.googleusercontent\.com$"
+)
+_KNOWN_GOOGLE_DTS_CLIENT_IDS = frozenset({
+    "142815607123-b99nof5riea0pqjl570agpbahp5cija0.apps.googleusercontent.com",
+    "473544423212-6at3t3rgfldoq7us36d5crvv7e27e5jg.apps.googleusercontent.com",
+})
+
+
+def _validate_path_segment(
+    value: str,
+    param_name: str,
+    pattern: re.Pattern[str] = _SAFE_SEGMENT_RE,
+) -> str:
+  """Validates a single URL path segment and returns its percent-encoded form."""
+  if not value or value in (".", "..") or not pattern.fullmatch(value):
+    raise ValueError(
+        f"Invalid {param_name}: {value!r} must match {pattern.pattern} "
+        "and not be '.' or '..'."
+    )
+  return urllib.parse.quote(value, safe="")
+
+
+def _is_trusted_dts_client_id(client_id: Any) -> bool:
+  """Returns True if client_id is a recognized Google-managed DTS client."""
+  if not isinstance(client_id, str):
+    return False
+  return (
+      _DTS_MANAGED_CLIENT_ID_RE.fullmatch(client_id) is not None
+      or client_id in _KNOWN_GOOGLE_DTS_CLIENT_IDS
+  )
+
+
+def _is_valid_scopes(scopes: Any) -> bool:
+  """Returns True if scopes is a non-empty list of valid scope strings."""
+  if not isinstance(scopes, list) or not scopes:
+    return False
+  for scope in scopes:
+    if not isinstance(scope, str) or not scope:
+      return False
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in scope):
+      return False
+  return True
 
 
 def _run_gcloud(*args: str) -> Optional[str]:
@@ -94,7 +141,9 @@ def main() -> None:
   )
   args = parser.parse_args()
 
-  project_id = args.project_id or get_project_id()
+  project_id = (
+      args.project_id if args.project_id is not None else get_project_id()
+  )
   if not project_id:
     print(
         "Error: PROJECT_ID not set and could not be determined.",
@@ -102,17 +151,31 @@ def main() -> None:
     )
     sys.exit(1)
 
-  region = args.region or get_region() or "us"
+  region = args.region if args.region is not None else (get_region() or "us")
 
-  if args.data_source_id:
+  try:
+    safe_project_id = _validate_path_segment(
+        project_id, "project_id", pattern=_PROJECT_ID_RE
+    )
+    safe_region = _validate_path_segment(region, "region")
+    safe_data_source_id = (
+        _validate_path_segment(args.data_source_id, "data_source_id")
+        if args.data_source_id is not None
+        else None
+    )
+  except ValueError as e:
+    print(f"Error: {e}", file=sys.stderr)
+    sys.exit(1)
+
+  if safe_data_source_id is not None:
     print(
         f"Retrieving Data Source parameters for: {args.data_source_id} "
         f"in {region}..."
     )
     url = (
         "https://bigquerydatatransfer.googleapis.com/v1/"
-        f"projects/{project_id}/locations/{region}/dataSources/"
-        f"{args.data_source_id}"
+        f"projects/{safe_project_id}/locations/{safe_region}/dataSources/"
+        f"{safe_data_source_id}"
     )
   else:
     print(
@@ -121,13 +184,13 @@ def main() -> None:
     )
     url = (
         "https://bigquerydatatransfer.googleapis.com/v1/"
-        f"projects/{project_id}/locations/{region}/dataSources"
+        f"projects/{safe_project_id}/locations/{safe_region}/dataSources"
     )
 
   token = get_token()
 
   req = urllib.request.Request(url)
-  req.add_header("Authorization", f"Bearer {token}")
+  req.add_unredirected_header("Authorization", f"Bearer {token}")
   req.add_header("Content-Type", "application/json")
 
   try:
@@ -135,10 +198,27 @@ def main() -> None:
       data = json.loads(response.read().decode("utf-8"))
       print(json.dumps(data, indent=4))
 
+      if not isinstance(data, dict):
+        return
+
       # Generate OAuth authorization URI for Google data sources
       client_id = data.get("clientId")
       scopes = data.get("scopes")
       if client_id and scopes:
+        if not _is_trusted_dts_client_id(client_id):
+          print(
+              "Warning: Refusing to generate OAuth authorization URL for "
+              f"unrecognized clientId: {client_id!r}.",
+              file=sys.stderr,
+          )
+          return
+        if not _is_valid_scopes(scopes):
+          print(
+              "Warning: Refusing to generate OAuth authorization URL due to "
+              "invalid scopes in response.",
+              file=sys.stderr,
+          )
+          return
         print("\n" + "=" * 40)
         print("MANDATORY OAUTH AUTHORIZATION STEP")
         print("=" * 40)
@@ -153,7 +233,10 @@ def main() -> None:
             "scope": " ".join(scopes),
         }
         query_string = urllib.parse.urlencode(params)
-        auth_url = f"https://bigquery.cloud.google.com/datatransfer/oauthz/auth?{query_string}"
+        auth_url = (
+            "https://bigquery.cloud.google.com/datatransfer/oauthz/auth"
+            f"?{query_string}"
+        )
         print(f"\n{auth_url}\n")
         print("=" * 40 + "\n")
   except urllib.error.HTTPError as e:

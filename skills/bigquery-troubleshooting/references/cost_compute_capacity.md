@@ -12,7 +12,7 @@ root causes and points to the corresponding audit query in
 
 -   [1. 4-Step Diagnostic Funnel](#1-4-step-diagnostic-funnel) (Lines 27-129)
 -   [2. Diagnostic Workflows by Symptom & Root Cause](#2-diagnostic-workflows-by-symptom-root-cause)
-    (Lines 131-266)
+    (Lines 131-267)
     -   [Scenario 1: Uncovered Baseline Slots Penalty & Commitment Expiration](#scenario-1-uncovered-baseline-slots-penalty-commitment-expiration)
         (Lines 133-175)
     -   [Scenario 2: Baseline Reduction Triggering Autoscale Surge](#scenario-2-baseline-reduction-triggering-autoscale-surge)
@@ -20,9 +20,9 @@ root causes and points to the corresponding audit query in
     -   [Scenario 3: Reservation Autoscaler Thrashing & Concurrency Spikes](#scenario-3-reservation-autoscaler-thrashing-concurrency-spikes)
         (Lines 199-225)
     -   [Scenario 4: Unexpected "BigQuery Reservation API" Charges (Serverless & Managed Features)](#scenario-4-unexpected-bigquery-reservation-api-charges-serverless-managed-features)
-        (Lines 227-266)
+        (Lines 227-267)
 -   [3. Telemetry & Data Retrieval Reference](#3-telemetry-data-retrieval-reference)
-    (Lines 268-285)
+    (Lines 269-286)
 
 ## 1. 4-Step Diagnostic Funnel
 
@@ -169,7 +169,7 @@ Month-over-Month comparisons):
         discount—verify current rates on the
         [BigQuery pricing page](https://cloud.google.com/bigquery/pricing).
         Manage commitments in the
-        [Google Cloud console Reservations page](https://console.cloud.google.com/bigquery/admin/reservations;region={region}?project={project_id}).
+        [Google Cloud console Reservations page](https://console.cloud.google.com/bigquery/admin/reservations).
     *   **Variable / Burst Workloads:** Reduce `slot_capacity` (baseline) to `0`
         and rely on **Autoscaling Slots** (`autoscale.max_slots`), which only
         incur charges when actively running queries.
@@ -238,7 +238,8 @@ Month-over-Month comparisons):
         execute on serverless compute billed as Enterprise Edition PAYG
         slot-hours based on vCPU and RAM allocation.
     3.  **BigQuery Data Transfer Service:** Scheduled data ingestion pipelines
-        utilize managed compute billed under the Reservation API service.
+        utilize managed compute billed under the BigQuery Reservation API
+        service.
     4.  **BigLake Managed Tables (Apache Iceberg):** Automated background table
         maintenance (compaction, clustering, snapshot expiration) is billed at
         Enterprise Edition slot-hour rates.
