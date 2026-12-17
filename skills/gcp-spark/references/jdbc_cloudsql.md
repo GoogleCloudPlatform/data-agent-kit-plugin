@@ -225,6 +225,14 @@ use the **Socket Factory Uber JAR** alongside the base JDBC driver JAR.
     -   `roles/alloydb.client`: AlloyDB Socket Factory connection (`alloydb-jdbc-connector`; required for all AlloyDB Socket Factory connections)
     -   `roles/alloydb.databaseUser`: AlloyDB IAM database authentication (`alloydbEnableIAMAuth=true`)
     -   Instance flag: `alloydb.iam_authentication=on`
+    -   **Shaded Uber JAR Packaging**: When building or deploying a shaded
+        AlloyDB Socket Factory uber JAR for Spark, use
+        `alloydb-jdbc-connector >= 1.4.1` (uses daemon threads so the Spark
+        driver JVM exits cleanly) and relocate `io.grpc` (excluding
+        `io.grpc.netty.shaded.io.netty.**`), `com.google.protobuf`, and shared
+        `com.google.cloud.*` / `com.google.api.*` dependencies (excluding
+        `com.google.cloud.alloydb.**`) to prevent classpath conflicts with
+        Dataproc runtime libraries.
 -   **Private IP Networking on Dataproc**: Dataproc Serverless VMs do not have
     public IPs. Always pass `--subnet=<SUBNET>` on the `gcloud` CLI and specify
     `ipTypes=PRIVATE` (Cloud SQL) or `alloydbIpType=PRIVATE` (AlloyDB) unless

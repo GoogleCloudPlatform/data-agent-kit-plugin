@@ -8,9 +8,17 @@ Rules and syntax standards for BigQuery AI and Machine Learning functions.
     `CREATE MODEL` statements.
 *   **Dataset Creation**: Use `CREATE SCHEMA IF NOT EXISTS
     <project>.<dataset>;`.
-*   **SQL Only**: You MUST use native BigQuery SQL (via `%%bqsql` magics) for
-    all BQML operations (model training, evaluation, prediction). Do NOT use
-    BigFrames (`bigframes.ml`) or the BigQuery Python client.
+*   **SQL Only**: You MUST use native BigQuery SQL for all BQML operations
+    (model training, evaluation, prediction). In notebooks, prefer `%%bqsql`
+    (loaded via `%load_ext bigframes`, requiring `bigframes >= 2.38.0`, per
+    `@skill:notebook-guidance`); do NOT try to load `bigquery_magics` for
+    `%%bqsql`. If `%load_ext bigframes` or `%%bqsql` fails, follow
+    `@skill:notebook-guidance` to ask the user before upgrading `bigframes`, and
+    fall back to `%%bigquery` (loaded via `%load_ext bigquery_magics`) only if
+    the user declines or in non-interactive environments; when used, this
+    fallback explicitly overrides `@skill:notebook-guidance`'s `%%bqsql`-only
+    and no-`pandas` rules for BQML SQL execution. Do NOT use BigFrames
+    (`bigframes.ml`) or the BigQuery Python client.
 
 ## 3. Mandatory Syntax Checks
 
