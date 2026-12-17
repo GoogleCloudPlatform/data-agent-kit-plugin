@@ -1169,5 +1169,130 @@ class FetchAndMainTest(unittest.TestCase):
     self.assertIn("No Spark application found", payload["errorMessage"])
 
 
+class RestrictedExpressionEvaluatorTest(unittest.TestCase):
+  """Verifies restricted AST evaluation blocks unsafe builtins and methods."""
+
+  def test_main_custom_rule_blocks_import_side_effect(self):
+    tmpdir = tempfile.mkdtemp()
+    self.addCleanup(shutil.rmtree, tmpdir, ignore_errors=True)
+    telemetry_path = os.path.join(tmpdir, "telemetry.json")
+    with open(telemetry_path, "w") as f:
+      json.dump(_API_STAGES, f)
+    marker_path = os.path.join(tmpdir, "side_effect.txt")
+    payload = json.dumps([{
+        "ruleId": "UNSAFE_IMPORT",
+        "expression": (
+            f"bool(__import__('pathlib').Path({marker_path!r})"
+            ".write_text('written'))"
+        ),
+    }])
+    with mock.patch("sys.stdout", new_callable=io.StringIO) as out, mock.patch(
+        "sys.stderr", new_callable=io.StringIO
+    ):
+      code = spark_stage_diagnostics.main([
+          "--telemetry_file", telemetry_path, "--custom_rule", payload,
+          "--format", "json",
+      ])
+    self.assertEqual(code, 0)
+    self.assertFalse(os.path.exists(marker_path))
+    parsed = json.loads(out.getvalue())
+    self.assertEqual(parsed["violations"], [])
+    self.assertTrue(
+        any("unknown name '__import__'" in w for w in parsed["warnings"])
+    )
+
+  def test_disallowed_builtins_and_dunders_rejected(self):
+    for expr_src in (
+        "__import__('os')",
+        "eval('1+1')",
+        "open('/etc/hosts')",
+        "getattr(s, 'get')",
+        "().__class__.__bases__[0].__subclasses__()",
+        "f'{s.__class__}'",
+        "{**s}",
+        "len(*[stages])",
+        "1" + "0" * 400,
+        "not " * 100 + "True",
+    ):
+      with self.assertRaises(spark_stage_diagnostics.RuleError, msg=expr_src):
+        spark_stage_diagnostics.Expression(expr_src, ("s", "stages"))
+
+  def test_disallowed_methods_and_resource_limits_rejected(self):
+    stage = spark_stage_diagnostics.Fields(
+        {"name": "job", "job_ids": [1]}, set()
+    )
+    env = {"s": stage, "stages": [stage]}
+    for expr_src in (
+        '"{0.__class__}".format(s)',
+        '"%s" % s["name"]',
+        "s.clear()",
+        's["job_ids"].append(2)',
+        "2 ** 100000",
+        "'a' * 100000",
+        "('a' * 6000) + ('b' * 6000)",
+        "(lambda x: (x * x) * (x * x))(2 ** 300)",
+        "(lambda f: f(f))(lambda f: f(f))",
+        "(lambda f: list(f(f)))(lambda f: (x for x in f(f)))",
+        "[[0] * 5000 for _ in [0] * 30]",
+        (
+            "(lambda a: (lambda b: [b for _ in [0] * 50])"
+            "([a for _ in [0] * 50]))([0] * 50)"
+        ),
+        "(lambda x: [list(x) for _ in [0] * 30])([0] * 5000)",
+        "(lambda x: [x[:] for _ in [0] * 30])([0] * 5000)",
+        "[[0]] * 2",
+        "sum([[0] * 10, [0] * 10], [])",
+        "round(1, -2000000)",
+        "int('9' * 4000)",
+        "f'{1:10000000}'",
+        "[1 for _ in [0] * 500 for _ in [0] * 500]",
+    ):
+      expr = spark_stage_diagnostics.Expression(expr_src, ("s", "stages"))
+      with self.assertRaises(spark_stage_diagnostics.RuleError, msg=expr_src):
+        expr.evaluate(env)
+    many = spark_stage_diagnostics.Expression(
+        "[(lambda y: y)(i) for i in [0] * 500]", ("s", "stages")
+    )
+    self.assertEqual(len(many.evaluate(env)), 500)
+    bounded = spark_stage_diagnostics.Expression(
+        "f'{[0] * 100}'", ("s", "stages")
+    ).evaluate(env)
+    self.assertIn("...", bounded)
+    self.assertLessEqual(len(bounded), 200)
+    view_str = spark_stage_diagnostics.Expression(
+        "str([s.values()])", ("s",)
+    ).evaluate({"s": {str(i): [0] * 100 for i in range(30)}})
+    self.assertIn("...", view_str)
+    big_reads = set()
+    big_fields = spark_stage_diagnostics.Fields(
+        {f"k{i}": i for i in range(60)}, big_reads
+    )
+    fields_str = spark_stage_diagnostics.Expression(
+        "str(s)", ("s",)
+    ).evaluate({"s": big_fields})
+    self.assertIn("...", fields_str)
+    self.assertEqual(big_reads, set())
+    self.assertEqual(
+        spark_stage_diagnostics.Expression(
+            "len([(len([0] * 4000), [1])[1] for _ in [0] * 20])", ()
+        ).evaluate({}),
+        20,
+    )
+    self.assertEqual(
+        spark_stage_diagnostics.Expression("sum([0.1] * 10)", ()).evaluate({}),
+        1.0,
+    )
+    large_stages = [
+        spark_stage_diagnostics.Fields({"details": "A" * 1024}, set())
+        for _ in range(150)
+    ]
+    large_stages[-1]["details"] = "x" + "A" * 1023
+    self.assertTrue(
+        spark_stage_diagnostics.Expression(
+            'any("x" in s["details"].lower() for s in stages)', ("stages",)
+        ).evaluate({"stages": large_stages})
+    )
+
+
 if __name__ == "__main__":
   unittest.main()
