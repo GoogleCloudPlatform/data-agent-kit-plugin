@@ -16,7 +16,7 @@ description: >-
   storage (Persistent Disk), BigQuery, or databases (Cloud SQL, Spanner,
   Bigtable, Firestore).
 metadata:
-  version: v8
+  version: v9
   publisher: google
   tags: "gcs, storage, cloud-storage, buckets, objects"
   category: storage
@@ -179,6 +179,17 @@ skills and invoke the matching skill by name instead of improvising:
     the workload and designs a secure-by-default, cost-effective configuration
     before creating the bucket. Use the Quick Start section below only for
     temporary scratch buckets.
+
+-   **`google-cloud-storage-rapid-bucket-architect`**: Advanced workload design,
+    migration, and tuning on Cloud Storage Rapid Bucket (zonal buckets using the
+    `RAPID` storage class) — stateful bidirectional gRPC streaming
+    (`BidiWriteObject`/`BidiReadObject`), appendable objects, tailing reads,
+    DirectPath connectivity diagnostics, 3-AZ quorum WALs, SDK and connector
+    tuning, or 100+ Gbps line-rate throughput. The
+    [High-Performance Storage reference](references/high-performance-storage.md)
+    and [Cloud Storage FUSE reference](references/gcsfuse.md) in this skill
+    cover only basic Rapid Bucket selection, creation, constraints, and FUSE
+    mount semantics.
 
 -   **`google-cloud-storage-fuse`**: Advanced Cloud Storage FUSE tasks —
     choosing between FUSE, native `gs://` access, and Filestore/Managed Lustre,
@@ -348,7 +359,9 @@ Toolbox (`cloud-storage`), read [MCP Usage](references/mcp-usage.md). When a
 
 -   [High-Performance Storage](references/high-performance-storage.md): Rapid
     Bucket, Rapid Cache (Anywhere Cache), and hierarchical namespace for AI/ML,
-    analytics, and other performance-critical workloads.
+    analytics, and other performance-critical workloads. For advanced Rapid
+    Bucket design, streaming, and tuning, route to the
+    `google-cloud-storage-rapid-bucket-architect` skill.
 
 -   [Cloud Storage FUSE](references/gcsfuse.md): Installing Cloud Storage FUSE,
     mounting buckets, file operations, POSIX semantics and limitations (locking,
