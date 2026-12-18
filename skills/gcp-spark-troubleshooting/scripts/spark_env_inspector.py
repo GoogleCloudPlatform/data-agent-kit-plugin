@@ -176,8 +176,40 @@ _INLINE_SECRET_KV_RE = re.compile(
 )
 
 
+_RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*\Z")
+_PROJECT_ID_RE = re.compile(
+    r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*:)?"
+    r"[A-Za-z0-9_][A-Za-z0-9._-]*\Z"
+)
+
+
 class InspectorError(RuntimeError):
   """Raised when the primary workload cannot be resolved or arguments fail."""
+
+
+def _validate_resource_id(name: str, value: Any) -> str:
+  """Validates a Google Cloud resource ID before invoking gcloud."""
+  if not isinstance(value, str) or not _RESOURCE_ID_RE.fullmatch(value):
+    raise InspectorError(
+        f"Invalid {name} {value!r}: must match ^[A-Za-z0-9_][A-Za-z0-9._-]*$."
+    )
+  return value
+
+
+def _validate_project_id(name: str, value: Any) -> str:
+  """Validates a GCP project ID (including legacy domain:project IDs)."""
+  if not isinstance(value, str) or not _PROJECT_ID_RE.fullmatch(value):
+    raise InspectorError(f"Invalid {name} {value!r}.")
+  return value
+
+
+def _insert_flag_before_separator(args: List[str], flag: str) -> List[str]:
+  """Inserts a gcloud flag before `--` when an end-of-options marker exists."""
+  if "--" in args:
+    sep = args.index("--")
+    return [*args[:sep], flag, *args[sep:]]
+  return [*args, flag]
 
 
 def _as_dict(value: Any) -> Dict[str, Any]:
@@ -214,7 +246,7 @@ def _default_gcloud_runner(args: List[str]) -> Tuple[int, str, str]:
     raise InspectorError(
         "The Google Cloud CLI ('gcloud') is not installed or not on PATH."
     )
-  cmd = [gcloud, *args, "--quiet"]
+  cmd = [gcloud, *_insert_flag_before_separator(args, "--quiet")]
   try:
     proc = subprocess.run(
         cmd,
@@ -251,7 +283,9 @@ def _run_gcloud_json(
     fatal: bool = False,
 ) -> Optional[Any]:
   """Runs a gcloud command with `--format=json` and decodes its output."""
-  code, stdout, stderr = runner([*args, "--format=json"])
+  code, stdout, stderr = runner(
+      _insert_flag_before_separator(args, "--format=json")
+  )
   if code != 0:
     msg = f"{label}: {_concise_stderr(stderr, code)}"
     if fatal:
@@ -568,6 +602,9 @@ def _fetch_workload(
     warnings: List[str],
 ) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
   """Fetches the primary workload resource and, for jobs, its cluster config."""
+  project = _validate_project_id("project", project)
+  region = _validate_resource_id("region", region)
+  workload_id = _validate_resource_id("workload_id", workload_id)
   if workload_kind == "batch":
     batch = _run_gcloud_json(
         runner,
@@ -575,9 +612,10 @@ def _fetch_workload(
             "dataproc",
             "batches",
             "describe",
-            workload_id,
             f"--project={project}",
             f"--region={region}",
+            "--",
+            workload_id,
         ],
         warnings,
         f"batches describe '{workload_id}'",
@@ -596,9 +634,10 @@ def _fetch_workload(
             "dataproc",
             "sessions",
             "describe",
-            workload_id,
             f"--project={project}",
             f"--location={region}",
+            "--",
+            workload_id,
         ],
         beta_warnings,
         f"sessions describe '{workload_id}'",
@@ -614,9 +653,10 @@ def _fetch_workload(
               "dataproc",
               "sessions",
               "describe",
-              workload_id,
               f"--project={project}",
               f"--location={region}",
+              "--",
+              workload_id,
           ],
           warnings,
           f"sessions describe '{workload_id}'",
@@ -632,9 +672,10 @@ def _fetch_workload(
             "dataproc",
             "jobs",
             "describe",
-            workload_id,
             f"--project={project}",
             f"--region={region}",
+            "--",
+            workload_id,
         ],
         warnings,
         f"jobs describe '{workload_id}'",
@@ -644,6 +685,7 @@ def _fetch_workload(
     cluster_name = _str_field(_dict_field(job_dict, "placement"), "clusterName")
     cluster_dict = None
     if cluster_name:
+      cluster_name = _validate_resource_id("cluster_name", cluster_name)
       describe_warnings: List[str] = []
       raw_cluster = _run_gcloud_json(
           runner,
@@ -651,9 +693,10 @@ def _fetch_workload(
               "dataproc",
               "clusters",
               "describe",
-              cluster_name,
               f"--project={project}",
               f"--region={region}",
+              "--",
+              cluster_name,
           ],
           describe_warnings,
           f"clusters describe '{cluster_name}'",
@@ -825,9 +868,10 @@ def _default_compute_sa(
     project: str, runner: CommandRunner, warnings: List[str]
 ) -> str:
   """Returns the Compute Engine default service account of a project."""
+  project = _validate_project_id("project", project)
   proj_info = _run_gcloud_json(
       runner,
-      ["projects", "describe", project],
+      ["projects", "describe", "--", project],
       warnings,
       f"projects describe '{project}'",
   )
@@ -846,6 +890,13 @@ def inspect_identity(
     secret_id: Optional[str] = None,
 ) -> Dict[str, Any]:
   """Collects principal, KMS, IAM, and optional Secret Manager facts."""
+  parsed_secret: Optional[Tuple[str, str]] = None
+  if secret_id:
+    sec_project, sec_name = _parse_secret_ref(project, secret_id)
+    parsed_secret = (
+        _validate_project_id("secret_project", sec_project),
+        _validate_resource_id("secret_id", sec_name),
+    )
   warnings: List[str] = []
   workload, cluster = _fetch_workload(
       project, region, workload_kind, workload_id, runner, warnings
@@ -933,7 +984,7 @@ def inspect_identity(
   if effective_principal:
     policy = _run_gcloud_json(
         runner,
-        ["projects", "get-iam-policy", project],
+        ["projects", "get-iam-policy", "--", project],
         warnings,
         f"projects get-iam-policy '{project}'",
     )
@@ -966,11 +1017,18 @@ def inspect_identity(
       auth_related_props[k] = redact_value(k, props[k])
 
   secret_info: Optional[Dict[str, Any]] = None
-  if secret_id:
-    sec_project, sec_name = _parse_secret_ref(project, secret_id)
+  if parsed_secret is not None:
+    sec_project, sec_name = parsed_secret
     versions_raw = _run_gcloud_json(
         runner,
-        ["secrets", "versions", "list", sec_name, f"--project={sec_project}"],
+        [
+            "secrets",
+            "versions",
+            "list",
+            f"--project={sec_project}",
+            "--",
+            sec_name,
+        ],
         warnings,
         f"secrets versions list '{sec_name}'",
     )
@@ -985,7 +1043,13 @@ def inspect_identity(
         })
     sec_policy = _run_gcloud_json(
         runner,
-        ["secrets", "get-iam-policy", sec_name, f"--project={sec_project}"],
+        [
+            "secrets",
+            "get-iam-policy",
+            f"--project={sec_project}",
+            "--",
+            sec_name,
+        ],
         warnings,
         f"secrets get-iam-policy '{sec_name}'",
     )
@@ -1139,14 +1203,17 @@ def _inspect_vpc_network(
     warnings: List[str],
 ) -> Tuple[List[Dict[str, Any]], Optional[str], str]:
   """Returns (peerings, policy enforcement order or None, routing mode)."""
+  network_name = _validate_resource_id("network_name", network_name)
+  host_project = _validate_project_id("host_project", host_project)
   raw_net = _run_gcloud_json(
       runner,
       [
           "compute",
           "networks",
           "describe",
-          network_name,
           f"--project={host_project}",
+          "--",
+          network_name,
       ],
       warnings,
       f"compute networks describe '{network_name}'",
@@ -2146,6 +2213,7 @@ def _route_verdict(
       )
       continue
     checked["active_peerings"] += 1
+    peer_name = _validate_resource_id("peering_name", _str_field(peer, "name"))
     imported = _run_gcloud_json(
         runner,
         [
@@ -2153,14 +2221,15 @@ def _route_verdict(
             "networks",
             "peerings",
             "list-routes",
-            str(peer.get("name")),
             f"--network={network_name}",
             f"--region={region}",
             "--direction=INCOMING",
             f"--project={host_project}",
+            "--",
+            peer_name,
         ],
         warnings,
-        f"compute networks peerings list-routes '{peer.get('name')}'",
+        f"compute networks peerings list-routes '{peer_name}'",
     )
     if not isinstance(imported, list):
       unevaluated.append(
@@ -2209,17 +2278,22 @@ def _route_verdict(
       continue
     if not _list_field(router, "bgpPeers"):
       continue  # Without BGP sessions a router learns no dynamic routes.
-    router_name = _str_field(router, "name")
-    router_region = _last_segment(_str_field(router, "region")) or region
+    router_name = _validate_resource_id(
+        "router_name", _str_field(router, "name")
+    )
+    router_region = _validate_resource_id(
+        "region", _last_segment(_str_field(router, "region")) or region
+    )
     status = _run_gcloud_json(
         runner,
         [
             "compute",
             "routers",
             "get-status",
-            router_name,
             f"--region={router_region}",
             f"--project={host_project}",
+            "--",
+            router_name,
         ],
         warnings,
         f"compute routers get-status '{router_name}'",
@@ -2515,6 +2589,9 @@ def inspect_network(
   private_dns_zones: List[Dict[str, Any]] = []
 
   if can_inspect_vpc:
+    subnet_name = _validate_resource_id("subnet_name", subnet_name)
+    host_project = _validate_project_id("host_project", host_project)
+    subnet_region = _validate_resource_id("subnet_region", subnet_region)
     raw_subnet = _run_gcloud_json(
         runner,
         [
@@ -2522,9 +2599,10 @@ def inspect_network(
             "networks",
             "subnets",
             "describe",
-            subnet_name,
             f"--project={host_project}",
             f"--region={subnet_region}",
+            "--",
+            subnet_name,
         ],
         warnings,
         f"compute networks subnets describe '{subnet_name}'",
@@ -2551,6 +2629,8 @@ def inspect_network(
       }
 
   if can_inspect_vpc and network_name:
+    network_name = _validate_resource_id("network_name", network_name)
+    host_project = _validate_project_id("host_project", host_project)
     routers = _run_gcloud_json(
         runner,
         [
@@ -2573,6 +2653,7 @@ def inspect_network(
         r_name = _str_field(router, "name")
         if not r_name:
           continue
+        r_name = _validate_resource_id("router_name", r_name)
         nats = _run_gcloud_json(
             runner,
             [
@@ -3583,7 +3664,16 @@ def main(
     except ValueError:
       parser.error("--target_ip must be an IPv4 or IPv6 address")
 
+  if args.batch_id:
+    workload_kind, workload_id = "batch", args.batch_id
+  elif args.session_id:
+    workload_kind, workload_id = "session", args.session_id
+  else:
+    workload_kind, workload_id = "job", args.job_id
+
   try:
+    _validate_resource_id("region", args.region)
+    _validate_resource_id("workload_id", workload_id)
     project = args.project or resolve_default_project(runner)
   except InspectorError as exc:
     print(f"Error: {exc}", file=sys.stderr)
@@ -3594,13 +3684,11 @@ def main(
         file=sys.stderr,
     )
     return 1
-
-  if args.batch_id:
-    workload_kind, workload_id = "batch", args.batch_id
-  elif args.session_id:
-    workload_kind, workload_id = "session", args.session_id
-  else:
-    workload_kind, workload_id = "job", args.job_id
+  try:
+    _validate_project_id("project", project)
+  except InspectorError as exc:
+    print(f"Error: {exc}", file=sys.stderr)
+    return 1
 
   try:
     if args.action == "identity":

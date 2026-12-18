@@ -15,6 +15,13 @@
         "${PLUGIN_ROOT}/mcp/dist/dak-mcp.js"
       ]
     },
+    "dak-studio": {
+      "command": "node",
+      "type": "stdio",
+      "args": [
+        "${PLUGIN_ROOT}/skills/dak-studio/scripts/dak-studio-mcp.js"
+      ]
+    },
     "dak-alloydb": {
       "command": "node",
       "type": "stdio",

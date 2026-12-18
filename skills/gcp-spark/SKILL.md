@@ -17,7 +17,7 @@ description: |
   - Troubleshooting failed Spark jobs or Dataproc batches (use @skill:gcp-spark-troubleshooting).
 license: Apache-2.0
 metadata:
-  version: v41
+  version: v43
   publisher: google
 ---
 
@@ -181,6 +181,15 @@ metadata:
         Initialize **Local Python** notebooks / Spark Connect with the two cells
         from step 1. Refer to `references/gcloud_dataproc.md` for detailed
         configuration.
+    *   **Isolate Slow Tasks in Dedicated Notebook Cells**: In notebooks
+        (`.ipynb`), put expensive operations that actually execute or
+        materialize work (e.g., `model.fit(...)` / ML training, hyperparameter
+        tuning, table writes, or heavy joins/aggregations that are materialized
+        or cached with an action) in their own cell, separate from downstream
+        evaluation, explainability, prediction formatting, and plotting, so a
+        bug in post-processing can be fixed and re-run in the live kernel
+        without repeating the slow job. Do **not** add extra materialization or
+        `.cache()` calls solely to isolate lazy transformations.
     *   **Production Logging**: In standalone production PySpark batch jobs and
         scripts (`.py`), you MUST use the standard Python `logging` module
         instead of `print()` statements for job lifecycle, progress, and record

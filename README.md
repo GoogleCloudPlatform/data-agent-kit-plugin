@@ -45,8 +45,6 @@ and more.
 
 ## Installation
 
-<!-- {x-release-please-start-version} -->
-
 <details>
 <summary><b>Antigravity CLI</b></summary>
 
@@ -125,9 +123,6 @@ Restart your agent when prompted to complete the setup. You can now use Codex
 normally with the sandbox enabled.
 </details>
 
-<!-- {x-release-please-end} -->
-<!-- github-release-force: 1.4.0 -->
-
 ## Features and Common Uses
 
 - **Data engineering:** Build pipelines that turn source data into
@@ -140,11 +135,18 @@ normally with the sandbox enabled.
 - **Data analysis:** Explore data across BigQuery, AlloyDB, and Cloud SQL. Find
   datasets with Knowledge Catalog, guided by data quality metrics and lineage,
   then build visualizations or reusable data models.
+-   **Interactive views (preview):** In agents that support MCP Apps, such as
+    Antigravity, the `dak-studio` server renders query results as a sortable,
+    filterable grid with charts and CSV export, shows table schemas and
+    previews, monitors recent BigQuery jobs, and opens a Data Explorer in the
+    side pane for browsing datasets and tables. Try "Show me the top 10 products
+    by revenue" or "Open the data explorer".
 
 ## Example Prompts
 
 - "Create a PySpark notebook to train a distributed Random Forest model on the
 BigQuery table `my_transactions`
+
 - "Find datasets about customer orders in Knowledge Catalog and show their
   lineage"
 - "Create an Airflow DAG that runs the dedup notebook, the dbt pipeline, and
@@ -209,3 +211,4 @@ to report bugs, file feature requests, or ask questions.
 
 - [Data Agent Kit homepage](https://cloud.google.com/products/data-agent-kit)
 - [Data Agent Kit documentation](https://docs.cloud.google.com/data-agent-kit)
+- [Data Agent Kit release notes](https://github.com/GoogleCloudPlatform/data-agent-kit-plugin/releases)
