@@ -1,0 +1,9 @@
+{
+  "name": "dak-studio",
+  "version": "0.1.0",
+  "description": "Data Agent Kit Studio MCP server (interactive MCP App views).",
+  "type": "module",
+  "engines": {
+    "node": ">=22.6"
+  }
+}
