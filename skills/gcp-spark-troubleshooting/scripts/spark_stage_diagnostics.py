@@ -37,12 +37,16 @@ warning.
 
 import argparse
 import ast
-import builtins
+import collections.abc
 import copy
+import datetime
 import difflib
+import itertools
 import json
+import operator
 import os
 import re
+import reprlib
 import sys
 import types
 from typing import Any, Collection, Dict, List, Optional, Set, Tuple
@@ -140,8 +144,48 @@ def _stage_id(stage: Any) -> Any:
   return _get(stage, "stage_id", 0)
 
 
+class _BoundedRepr(reprlib.Repr):
+  """Bounded repr that truncates dict subclasses and views at any depth."""
+
+  def repr1(self, x: Any, level: int) -> str:
+    if isinstance(x, dict):
+      if level <= 0:
+        return "{...}"
+      items = list(itertools.islice(dict.items(x), self.maxdict + 1))
+      suffix = ", ..." if len(items) > self.maxdict else ""
+      inner = ", ".join(
+          f"{self.repr1(k, level - 1)}: {self.repr1(v, level - 1)}"
+          for k, v in items[: self.maxdict]
+      )
+      return "{" + inner + suffix + "}"
+    if isinstance(x, collections.abc.MappingView):
+      if level <= 0:
+        return f"{type(x).__name__}([...])"
+      items = list(itertools.islice(x, self.maxlist + 1))
+      suffix = ", ..." if len(items) > self.maxlist else ""
+      inner = ", ".join(
+          self.repr1(el, level - 1) for el in items[: self.maxlist]
+      )
+      return f"{type(x).__name__}([{inner}{suffix}])"
+    return super().repr1(x, level)
+
+
+_BOUNDED_REPR = _BoundedRepr()
+_BOUNDED_REPR.maxlevel = 4
+_BOUNDED_REPR.maxlist = 20
+_BOUNDED_REPR.maxtuple = 20
+_BOUNDED_REPR.maxset = 20
+_BOUNDED_REPR.maxdict = 20
+_BOUNDED_REPR.maxstring = 200
+_BOUNDED_REPR.maxother = 200
+
+
+def _bounded_repr(value: Any) -> str:
+  return _BOUNDED_REPR.repr(value)
+
+
 def _describe_value(value: Any, limit: int = 200) -> str:
-  text = "record" if isinstance(value, Fields) else repr(value)
+  text = "record" if isinstance(value, Fields) else _bounded_repr(value)
   return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
@@ -281,12 +325,143 @@ FUNCTIONS = {
 }
 
 
+_MAX_EVAL_STEPS = 100_000
+_MAX_REPEAT_LEN = 10_000
+_MAX_INT_BITS = 1_024
+_MAX_ALLOC_ITEMS = 100_000
+_MAX_ALLOC_CHARS = 10_000_000
+_MAX_LAMBDA_DEPTH = 16
+_MAX_AST_DEPTH = 64
+_CONTAINER_TYPES = (list, tuple, dict, set)
+_BOUNDED_TYPES = _CONTAINER_TYPES + (collections.abc.MappingView,)
+
+
 class RuleError(ValueError):
-  """An expression is not valid Python or reads an unknown name."""
+  """An expression is invalid, disallowed, or reads an unknown name."""
+
+
+def _safe_int(*args: Any, **kwargs: Any) -> int:
+  if args and isinstance(args[0], str) and len(args[0]) > 400:
+    raise RuleError("int() string input exceeds maximum allowed length")
+  result = int(*args, **kwargs)
+  if result.bit_length() > _MAX_INT_BITS:
+    raise RuleError("integer value exceeds maximum allowed size")
+  return result
+
+
+def _safe_round(number: Any, ndigits: Any = None) -> Any:
+  if ndigits is None:
+    return round(number)
+  if not isinstance(ndigits, int) or isinstance(ndigits, bool):
+    raise RuleError("round() ndigits must be an integer")
+  if abs(ndigits) > 300:
+    raise RuleError("round() ndigits exceeds maximum allowed limit")
+  return round(number, ndigits)
+
+
+def _safe_str(value: Any = "") -> str:
+  if isinstance(value, _BOUNDED_TYPES):
+    return _bounded_repr(value)
+  return str(value)
+
+
+def _safe_ascii(value: Any) -> str:
+  if isinstance(value, _BOUNDED_TYPES):
+    return (
+        _bounded_repr(value)
+        .encode("ascii", "backslashreplace")
+        .decode("ascii")
+    )
+  return ascii(value)
+
+
+def _safe_sum(iterable: Any, start: Any = 0) -> Any:
+  if not isinstance(start, (int, float)):
+    raise RuleError("sum() start value must be numeric")
+  result = sum(iterable, start)
+  if isinstance(result, int) and result.bit_length() > _MAX_INT_BITS:
+    raise RuleError("integer sum exceeds maximum allowed size")
+  return result
+
+
+_SAFE_BUILTINS: Dict[str, Any] = {
+    "abs": abs, "all": all, "any": any, "bool": bool, "float": float,
+    "int": _safe_int, "len": len, "list": list, "max": max, "min": min,
+    "round": _safe_round, "set": set, "sorted": sorted, "str": _safe_str,
+    "sum": _safe_sum, "tuple": tuple,
+}
+_ALLOWED_CALLABLES = tuple(FUNCTIONS.values()) + tuple(_SAFE_BUILTINS.values())
+_ALLOWED_METHODS = (
+    (str, frozenset({
+        "startswith", "endswith", "lower", "upper", "strip", "lstrip",
+        "rstrip", "split", "rsplit", "find", "rfind", "count", "isdigit",
+        "isalnum", "isalpha",
+    })),
+    (dict, frozenset({"get", "keys", "values", "items"})),
+    (datetime.timedelta, frozenset({"total_seconds"})),
+    (datetime.datetime, frozenset({"isoformat", "timestamp"})),
+    ((list, tuple), frozenset({"count", "index"})),
+)
+_UNARY_OPS = {
+    ast.UAdd: operator.pos, ast.USub: operator.neg, ast.Not: operator.not_,
+}
+_BIN_OPS = {
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+    ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod, ast.Pow: operator.pow,
+}
+_COMPARE_OPS = {
+    ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt,
+    ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge,
+    ast.Is: operator.is_, ast.IsNot: operator.is_not,
+    ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b,
+}
+_CONTAINERS = {ast.List: list, ast.Tuple: tuple, ast.Set: set}
+_CONVERSIONS = {
+    ord("s"): _safe_str,
+    ord("r"): _bounded_repr,
+    ord("a"): _safe_ascii,
+}
+_AST_INDEX_TYPES = (ast.Index,) if hasattr(ast, "Index") else ()
+_ALLOWED_NODES = (
+    ast.Expression, ast.Constant, ast.Name, ast.Load, ast.Store,
+    ast.List, ast.Tuple, ast.Set, ast.Dict, ast.BoolOp, ast.And, ast.Or,
+    ast.UnaryOp, ast.BinOp, ast.Compare, ast.IfExp, ast.Subscript, ast.Slice,
+    ast.Attribute, ast.Call, ast.keyword, ast.ListComp, ast.GeneratorExp,
+    ast.comprehension, ast.Lambda, ast.arguments, ast.arg, ast.JoinedStr,
+    ast.FormattedValue,
+) + tuple(_UNARY_OPS) + tuple(_BIN_OPS) + tuple(_COMPARE_OPS) + _AST_INDEX_TYPES
+
+
+def _bind_target(target: ast.AST, value: Any, scope: Dict[str, Any]) -> None:
+  if isinstance(target, ast.Name):
+    scope[target.id] = value
+  elif isinstance(target, (ast.Tuple, ast.List)):
+    items = list(value)
+    if len(items) != len(target.elts):
+      raise ValueError("unpacking length mismatch")
+    for sub, item in zip(target.elts, items):
+      _bind_target(sub, item, scope)
+  else:
+    raise RuleError(
+        f"unsupported comprehension target: {type(target).__name__}"
+    )
+
+
+def _is_allowed_callable(func: Any, lambdas: Set[Any]) -> bool:
+  if isinstance(func, types.FunctionType) and func in lambdas:
+    return True
+  if any(func is fn for fn in _ALLOWED_CALLABLES):
+    return True
+  obj = getattr(func, "__self__", None)
+  name = getattr(func, "__name__", "")
+  return obj is not None and any(
+      isinstance(obj, t) and name in ms for t, ms in _ALLOWED_METHODS
+  )
 
 
 class Expression:
-  """A compiled rule expression. Rules come from the agent: not a sandbox."""
+  """A validated rule expression evaluated via a restricted AST walker."""
 
   def __init__(self, source: str, variables: Collection[str]):
     if not isinstance(source, str):
@@ -297,32 +472,340 @@ class Expression:
       raise RuleError(
           f"invalid Python expression: {e.msg} (column {e.offset})"
       ) from None
+    except RecursionError:
+      raise RuleError(
+          "invalid Python expression: expression nested too deeply"
+      ) from None
     loaded, stored = set(), set()
-    for node in ast.walk(tree):
-      if isinstance(node, ast.Name):
+    stack: List[Tuple[ast.AST, int]] = [(tree, 0)]
+    while stack:
+      node, depth = stack.pop()
+      if depth > _MAX_AST_DEPTH:
+        raise RuleError(
+            f"invalid Python expression: depth exceeds limit ({_MAX_AST_DEPTH})"
+        )
+      if not isinstance(node, _ALLOWED_NODES):
+        raise RuleError(f"unsupported expression syntax: {type(node).__name__}")
+      if isinstance(node, ast.Constant):
+        if not (
+            node.value is None or type(node.value) in (int, float, str, bool)
+        ):
+          raise RuleError(
+              f"unsupported constant type: {type(node.value).__name__}"
+          )
+        if (
+            isinstance(node.value, int)
+            and node.value.bit_length() > _MAX_INT_BITS
+        ):
+          raise RuleError("integer constant exceeds maximum allowed size")
+      elif isinstance(node, ast.Attribute) and node.attr.startswith("_"):
+        raise RuleError(f"attribute access to {node.attr!r} is not allowed")
+      elif isinstance(node, (ast.Subscript, ast.Attribute)) and not isinstance(
+          node.ctx, ast.Load
+      ):
+        raise RuleError("only read-only access is allowed")
+      elif isinstance(node, ast.Dict) and any(k is None for k in node.keys):
+        raise RuleError("dict unpacking is not allowed")
+      elif isinstance(node, ast.keyword) and node.arg is None:
+        raise RuleError("keyword unpacking is not allowed")
+      elif isinstance(node, ast.comprehension) and node.is_async:
+        raise RuleError("async comprehensions are not allowed")
+      elif isinstance(node, ast.arguments) and (
+          node.vararg or node.kwarg or node.kwonlyargs
+          or getattr(node, "posonlyargs", None)
+      ):
+        raise RuleError("lambda with *args or **kwargs is not allowed")
+      elif isinstance(node, ast.Name):
         (stored if isinstance(node.ctx, ast.Store) else loaded).add(node.id)
       elif isinstance(node, ast.arg):
-        # Lambda parameters, e.g. `max(stages, key=lambda x: ...)`.
         stored.add(node.arg)
+      for child in ast.iter_child_nodes(node):
+        stack.append((child, depth + 1))
     self.free_names = frozenset(loaded - stored)
-    known = set(variables) | set(FUNCTIONS) | set(dir(builtins))
+    known = set(variables) | set(FUNCTIONS) | set(_SAFE_BUILTINS)
     unknown = sorted(self.free_names - known)
     if unknown:
       raise RuleError(
           f"unknown name {unknown[0]!r}; available names are"
           f" {', '.join(sorted(variables))}, the helpers"
-          f" {', '.join(sorted(FUNCTIONS))} and the Python builtins"
+          f" {', '.join(sorted(FUNCTIONS))} and the safe builtins"
+          f" {', '.join(sorted(_SAFE_BUILTINS))}"
       )
-    self._code = compile(tree, "<rule>", "eval")
+    self._body = tree.body
 
   def uses(self, name: str) -> bool:
     return name in self.free_names
 
   def evaluate(self, variables: Dict[str, Any]) -> Any:
-    # Everything goes into globals: comprehensions are nested scopes that can
-    # see globals but not the locals mapping of `eval`.
-    namespace = {**FUNCTIONS, **variables}
-    return eval(self._code, namespace)  # pylint: disable=eval-used
+    """Evaluates the expression against the provided variable mapping."""
+    steps = 0
+    alloc_items = 0
+    alloc_chars = 0
+    lambda_depth = 0
+    lambdas: Set[Any] = set()
+    weights: Dict[int, Tuple[Any, int]] = {}
+
+    def _tick() -> None:
+      nonlocal steps
+      steps += 1
+      if steps > _MAX_EVAL_STEPS:
+        raise RuleError("expression exceeded maximum evaluation budget")
+
+    def _charge_items(n: int) -> None:
+      nonlocal alloc_items
+      alloc_items += n
+      if alloc_items > _MAX_ALLOC_ITEMS:
+        raise RuleError("expression exceeded maximum allocation budget")
+
+    def _charge_chars(n: int) -> None:
+      nonlocal alloc_chars
+      alloc_chars += n
+      if alloc_chars > _MAX_ALLOC_CHARS:
+        raise RuleError("expression exceeded maximum string budget")
+
+    def _track_container(container: Any) -> Any:
+      if isinstance(container, dict):
+        w = 1 + sum(
+            weights.get(id(k), (None, 1))[1]
+            + weights.get(id(v), (None, 1))[1]
+            for k, v in container.items()
+        )
+      else:
+        w = 1 + sum(weights.get(id(el), (None, 1))[1] for el in container)
+      if w > _MAX_ALLOC_ITEMS:
+        raise RuleError("expression exceeded maximum allocation budget")
+      _charge_items(w)
+      weights[id(container)] = (container, w)
+      return container
+
+    def _iter_comps(
+        gens: List[ast.comprehension], idx: int, scope: Dict[str, Any]
+    ):
+      if idx == len(gens):
+        yield scope
+        return
+      gen = gens[idx]
+      for item in _eval(gen.iter, scope):
+        _tick()
+        inner = dict(scope)
+        _bind_target(gen.target, item, inner)
+        if all(_eval(cond, inner) for cond in gen.ifs):
+          yield from _iter_comps(gens, idx + 1, inner)
+
+    def _eval(node: ast.AST, env: Dict[str, Any]) -> Any:
+      _tick()
+      if isinstance(node, ast.Constant):
+        return node.value
+      if isinstance(node, ast.Name):
+        if node.id not in env:
+          raise RuleError(f"unknown name {node.id!r}")
+        return env[node.id]
+      if type(node) in _CONTAINERS:
+        return _track_container(
+            _CONTAINERS[type(node)](_eval(e, env) for e in node.elts)
+        )
+      if isinstance(node, ast.Dict):
+        return _track_container({
+            _eval(k, env): _eval(v, env)
+            for k, v in zip(node.keys, node.values)
+        })
+      if isinstance(node, ast.BoolOp):
+        is_and = isinstance(node.op, ast.And)
+        val: Any = is_and
+        for item in node.values:
+          val = _eval(item, env)
+          if (not val) if is_and else bool(val):
+            return val
+        return val
+      if isinstance(node, ast.UnaryOp):
+        return _UNARY_OPS[type(node.op)](_eval(node.operand, env))
+      if isinstance(node, ast.BinOp):
+        left, right = _eval(node.left, env), _eval(node.right, env)
+        if isinstance(node.op, ast.Pow) and isinstance(
+            right, (int, float)
+        ) and (
+            not (abs(right) <= 1000) or (
+                isinstance(left, int) and isinstance(right, int) and right > 0
+                and left not in (-1, 0, 1)
+                and left.bit_length() * right > _MAX_INT_BITS
+            )
+        ):
+          raise RuleError("exponent exceeds maximum allowed limit")
+        if isinstance(node.op, ast.Add) and isinstance(
+            left, (str, list, tuple)
+        ) and isinstance(right, (str, list, tuple)):
+          if len(left) + len(right) > _MAX_REPEAT_LEN:
+            raise RuleError(
+                "sequence concatenation exceeds maximum allowed size"
+            )
+        if isinstance(node.op, ast.Mult):
+          if isinstance(left, int) and isinstance(right, int):
+            if left.bit_length() + right.bit_length() > _MAX_INT_BITS:
+              raise RuleError(
+                  "integer multiplication exceeds maximum allowed size"
+              )
+          else:
+            for seq, n in ((left, right), (right, left)):
+              if isinstance(seq, (str, list, tuple)) and isinstance(n, int):
+                if (
+                    isinstance(seq, (list, tuple))
+                    and n > 1
+                    and any(isinstance(el, _CONTAINER_TYPES) for el in seq)
+                ):
+                  raise RuleError(
+                      "replicating nested containers is not allowed"
+                  )
+                if len(seq) * max(n, 0) > _MAX_REPEAT_LEN:
+                  raise RuleError(
+                      "sequence repetition exceeds maximum allowed size"
+                  )
+        if isinstance(node.op, ast.Mod) and isinstance(left, str):
+          raise RuleError("string '%' formatting is not allowed")
+        res = _BIN_OPS[type(node.op)](left, right)
+        if isinstance(node.op, (ast.Add, ast.Mult)):
+          if isinstance(res, str):
+            _charge_chars(len(res))
+          elif isinstance(res, _CONTAINER_TYPES):
+            _track_container(res)
+        return res
+      if isinstance(node, ast.Compare):
+        left = _eval(node.left, env)
+        for op, comp in zip(node.ops, node.comparators):
+          right = _eval(comp, env)
+          if not _COMPARE_OPS[type(op)](left, right):
+            return False
+          left = right
+        return True
+      if isinstance(node, ast.IfExp):
+        return (
+            _eval(node.body, env)
+            if _eval(node.test, env)
+            else _eval(node.orelse, env)
+        )
+      if isinstance(node, ast.Subscript):
+        target = _eval(node.value, env)
+        if not isinstance(target, (dict, list, tuple, str)):
+          raise TypeError(
+              f"'{type(target).__name__}' object is not subscriptable"
+          )
+        sl = (
+            node.slice.value
+            if isinstance(node.slice, _AST_INDEX_TYPES)
+            else node.slice
+        )
+        if isinstance(sl, ast.Slice):
+          res = target[slice(*(
+              _eval(x, env) if x is not None else None
+              for x in (sl.lower, sl.upper, sl.step)
+          ))]
+          if isinstance(res, str):
+            _charge_chars(len(res))
+          elif isinstance(res, _CONTAINER_TYPES):
+            _track_container(res)
+          return res
+        return target[_eval(sl, env)]
+      if isinstance(node, ast.Attribute):
+        obj = _eval(node.value, env)
+        if not node.attr.startswith("_"):
+          for allowed_type, methods in _ALLOWED_METHODS:
+            if isinstance(obj, allowed_type) and node.attr in methods:
+              return getattr(obj, node.attr)
+        raise RuleError(
+            f"attribute {node.attr!r} is not allowed on {type(obj).__name__}"
+        )
+      if isinstance(node, ast.Call):
+        func = _eval(node.func, env)
+        if not _is_allowed_callable(func, lambdas):
+          raise RuleError(f"calling {type(func).__name__} is not allowed")
+        res = func(
+            *[_eval(a, env) for a in node.args],
+            **{kw.arg: _eval(kw.value, env) for kw in node.keywords},
+        )
+        if isinstance(res, str):
+          _charge_chars(len(res))
+        elif isinstance(res, _CONTAINER_TYPES):
+          _track_container(res)
+        return res
+      if isinstance(node, ast.ListComp):
+        out = [
+            _eval(node.elt, sc)
+            for sc in _iter_comps(node.generators, 0, env)
+        ]
+        return _track_container(out)
+      if isinstance(node, ast.GeneratorExp):
+        def _gen(
+            gen_node: ast.GeneratorExp = node,
+            gen_env: Dict[str, Any] = env,
+        ):
+          nonlocal lambda_depth
+          if lambda_depth >= _MAX_LAMBDA_DEPTH:
+            raise RuleError(
+                "generator recursion depth exceeds maximum allowed limit"
+            )
+          lambda_depth += 1
+          try:
+            for sc in _iter_comps(gen_node.generators, 0, gen_env):
+              yield _eval(gen_node.elt, sc)
+          except RecursionError:
+            raise RuleError(
+                "expression exceeded maximum recursion depth"
+            ) from None
+          finally:
+            lambda_depth -= 1
+        return _gen()
+      if isinstance(node, ast.Lambda):
+        params = tuple(a.arg for a in node.args.args)
+        default_names = params[len(params) - len(node.args.defaults):]
+        defaults = dict(
+            zip(default_names, (_eval(d, env) for d in node.args.defaults))
+        )
+        closure = dict(env)
+        def _fn(*args: Any, **kwargs: Any) -> Any:
+          nonlocal lambda_depth
+          if (
+              len(args) > len(params)
+              or any(k not in params for k in kwargs)
+              or any(k in params[:len(args)] for k in kwargs)
+          ):
+            raise TypeError("invalid lambda arguments")
+          bound = {**defaults, **dict(zip(params, args)), **kwargs}
+          if len(bound) != len(params):
+            raise TypeError("lambda missing required argument")
+          if lambda_depth >= _MAX_LAMBDA_DEPTH:
+            raise RuleError(
+                "lambda recursion depth exceeds maximum allowed limit"
+            )
+          lambda_depth += 1
+          try:
+            return _eval(node.body, {**closure, **bound})
+          finally:
+            lambda_depth -= 1
+        lambdas.add(_fn)
+        return _fn
+      if isinstance(node, ast.JoinedStr):
+        text = "".join(_eval(v, env) for v in node.values)
+        _charge_chars(len(text))
+        return text
+      if isinstance(node, ast.FormattedValue):
+        val = _eval(node.value, env)
+        if node.conversion in _CONVERSIONS:
+          val = _CONVERSIONS[node.conversion](val)
+        spec = (
+            _eval(node.format_spec, env) if node.format_spec is not None else ""
+        )
+        if spec and any(int(d) > 1000 for d in re.findall(r"\d+", spec)):
+          raise RuleError(
+              "format specification width exceeds maximum allowed limit"
+          )
+        if spec:
+          return format(val, spec)
+        return val if isinstance(val, str) else _safe_str(val)
+      raise RuleError(f"unsupported expression syntax: {type(node).__name__}")
+
+    try:
+      return _eval(self._body, {**_SAFE_BUILTINS, **FUNCTIONS, **variables})
+    except RecursionError:
+      raise RuleError("expression exceeded maximum recursion depth") from None
 
 
 # The variable a per-stage rule reads, and that `detail` sees the violating
