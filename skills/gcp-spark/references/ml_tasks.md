@@ -143,3 +143,12 @@ final_model = Pipeline(
     stages=[assembler, LinearRegression(regParam=best["regParam"])]
 ).fit(train)
 ```
+
+--------------------------------------------------------------------------------
+
+## Native Spark ML Profiling & Drift Monitoring
+
+For native Managed Spark (`2.3.47+`, `4.0`) ML profiling (`ml_profile_metrics`),
+baseline-vs-inference drift monitoring (`ml_drift_metrics`), delta-window gates,
+and Orchestration Pipelines templates, delegate to
+`@skill:model-drift-detection`.

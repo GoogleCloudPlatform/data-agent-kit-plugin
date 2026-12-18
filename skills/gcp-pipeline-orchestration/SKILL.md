@@ -8,7 +8,7 @@ description: This skill helps the agent generate or update orchestration pipelin
   This skill also helps deploy and trigger orchestration pipelines.
 license: Apache-2.0
 metadata:
-  version: v10
+  version: v11
   publisher: google
 ---
 
@@ -149,6 +149,17 @@ environments:
     `notifications.onPipelineSuccess.email` and
     `notifications.onPipelineFailure.email`.
 
+-   **Typed Parameters, CEL `runIf`, and Task `outputs` (`v1.3.0+`):** Supports
+    top-level `parameters`, `${parameters['<key>']}` / `${run['id']}` /
+    `${outputs['<task>'].value['<key>']}`, `runIf`, and child
+    `orchestrationPipeline.params`. See Reminder 11 in
+    `references/orchestration-pipelines-schema.md`.
+
+-   **ML Model Drift Monitoring:** For Spark ML (`sql` on `dataprocServerless`
+    with `spark.dataproc.ai.functions.enabled: "true"`, zero custom JARs) or
+    BigQuery drift monitoring and retraining reactions, use
+    `@skill:model-drift-detection`.
+
 -   **Retry Policies (`retryPolicy`):** Optional under `defaults.retryPolicy`
     and/or `<action>.retryPolicy` (`maxRetries` required, strategy optional).
     **MUST NOT** use deprecated `defaults.executionConfig`. See Reminder 9 in
@@ -180,9 +191,9 @@ environments:
     `composer-2.16.11-airflow-2.9.3`, or that lists `orchestration-pipelines` in
     `pypiPackages`. Pipelines using v1.2.0 features (`createAndRunCustomJob`,
     `onPipelineSuccess`, `retryPolicy`, `airflowTask`) **MUST** target
-    `orchestration-pipelines >= 1.2.0` (Airflow 2.11+/3.x image or pinned in
-    `pypiPackages`), otherwise DAG parsing fails at runtime (e.g.,
-    `no field named "retryPolicy"`).
+    `orchestration-pipelines >= 1.2.0` (and `>= 1.3.0` for `parameters`,
+    `runIf`, `outputs`, and `orchestrationPipeline.params`), otherwise DAG
+    parsing fails at runtime (e.g., `no field named "retryPolicy"`).
 
     **`composer_environment` is required for orchestration pipelines:** Every
     orchestration environment entry in `deployment.yaml` (any entry defining
@@ -216,9 +227,11 @@ gcloud beta orchestration-pipelines validate --environment=<ENV_NAME>
     `references/orchestration-pipelines-schema.md`, check CLI `model_version`
     via `gcloud beta orchestration-pipelines info` (`createAndRunCustomJob`,
     `onPipelineSuccess` [v1.2.0+; `onPipelineFailure` is v1.0+], `retryPolicy`,
-    and `airflowTask` require `model_version` `1.2.X`+; do NOT change YAML
-    `modelVersion: "1.0"`). Ask the user to run `gcloud components update` and
-    re-validate—do NOT rewrite the action into a different type.
+    and `airflowTask` require `model_version` `1.2.X`+; `parameters`, `runIf`,
+    `outputs`, and `orchestrationPipeline.params` require `1.3.X`+; do NOT
+    change YAML `modelVersion: "1.0"`). Ask the user to run
+    `gcloud components update` and re-validate—do NOT rewrite the action into a
+    different type.
 3.  Re-run `validate` until exit code `0`. Do **not** fall back to writing a
     Python Airflow DAG if validation fails.
 
