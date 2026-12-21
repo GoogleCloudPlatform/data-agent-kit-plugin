@@ -14,7 +14,7 @@ description: >-
   data questions.
 license: Apache-2.0
 metadata:
-  version: v7
+  version: v8
   publisher: google
 ---
 
@@ -429,7 +429,8 @@ Commands, flags, file names like `catalog.yaml`, and placeholders like
 4.  **Read [references/review_publish.md](references/review_publish.md)** before
     presenting the Gate 2 review or running `kcmd push`.
 5.  **Read [references/navigate.md](references/navigate.md)** when you need
-    `kcmd init` / `pull` / `push` details or the workspace layout.
+    `kcmd` setup/install, `kcmd init` / `pull` / `push` details, or the
+    workspace layout.
 6.  **Read [references/source_engines.md](references/source_engines.md)**
     whenever a source table is not in BigQuery (or the set mixes engines):
     system entry group and `resource:` form, schema read, compile check,
@@ -446,57 +447,20 @@ Only three `kcmd` commands are used by this workflow: `init`, `pull`, and `push`
 `catalog.yaml`. Never edit `catalog.yaml` by hand.
 
 **Step 0 — Make sure `kcmd` is available FIRST (before reading files or
-planning):** Whenever the request involves creating, importing, pulling, or
-publishing a remote Knowledge Catalog context set (or mentions `kcmd`), resolve
-`kcmd` safely first (mention this check only if `kcmd` is missing or needs
-confirmation):
-
-1.  **Installed `kcmd` on `PATH` (default) or `$HOME/.local/bin/kcmd`:** Check
-    `kcmd --version` first; if not on `PATH` (e.g., after a user-local fallback
-    install), check `"$HOME/.local/bin/kcmd" --version`. Save whichever command
-    succeeded and use that exact command on every `kcmd` call across all turns
-    (shell `PATH` edits don't persist across turns). Always use `bq` and
-    `gcloud` from `PATH` — **never** prepend `$PWD` to `PATH` or auto-run
-    `./bq`, `./gcloud`, or `./kcmd` from `$PWD`.
-2.  **Workspace `./kcmd` (or `./bq` / `./gcloud`) only with explicit user
-    consent:** Never pick a workspace wrapper automatically, even when `kcmd`
-    isn't on `PATH`, as an untrusted repo script could misuse Cloud credentials
-    or spoof dry-run output. Use a workspace wrapper **only** if (a) the user
-    named it in this conversation, or (b) `kcmd` is missing in Step 1, you show
-    its path and first few lines (including `#!`) alongside your Gate 1 plan,
-    and the user confirms running it (then invoke that path for that command
-    only).
-
-Don't crawl the filesystem for other copies. If `kcmd` is not installed in Step
-1 (and no user-confirmed `./kcmd` applies):
-
-1.  **Always prompt the user before installing — never auto-install silently.**
-    Never run `npm install` before asking the user first, never write a stand-in
-    `kcmd` script or alias, and never call Knowledge Catalog APIs
-    (`gcloud dataplex`, REST, or MCP writes) directly to work around a missing
-    CLI.
-2.  **State at the very top of your reply** that the Knowledge Catalog CLI
-    (`kcmd`) isn't installed and that nothing has been created or published yet.
-    Offer to install the official scoped npm package `@google-cloud/kcmd` (or
-    share `npm install -g @google-cloud/kcmd`), and **never** run or suggest the
-    unscoped `npm install kcmd`, `npx kcmd`, `pip install kcmd`, or unrelated
-    setup skills.
-3.  **Prepare the Gate 1 plan in the same reply** (grounded in local files, in
-    plain product language without raw CLI syntax) and ask whether to install
-    `@google-cloud/kcmd` alongside approving the plan.
-4.  **Only after the user confirms installing `kcmd`** (or confirms they
-    installed it themselves): if they asked you to install it and
-    `npm --version` succeeds, run `npm install -g @google-cloud/kcmd` and verify
-    with `kcmd --version` (or `<npm prefix -g>/bin/kcmd` / `\kcmd.cmd` on
-    Windows if IDE `PATH` omits global npm); if the global folder isn't
-    writable, fall back to
-    `npm install --prefix <user-local-dir> -g @google-cloud/kcmd`
-    (`"$HOME/.local"` -> `"$HOME/.local/bin/kcmd"` on macOS/Linux;
-    `"$env:USERPROFILE\.local"` in PowerShell or `"%USERPROFILE%\.local"` in
-    `cmd` -> `<user-local-dir>\kcmd.cmd` on Windows) and use that exact path on
-    every later `kcmd` call. Resume from the approved step without asking them
-    to repeat their prompt. If the npm install fails (e.g., offline), report the
-    failure in one line and stop without writing files.
+planning):** Whenever the request targets a remote Knowledge Catalog context set
+(or mentions `kcmd`), check `kcmd --version` on `PATH` first, then
+`"$HOME/.local/bin/kcmd" --version`, and save whichever command succeeded for
+every later `kcmd` call (mention this check only if `kcmd` is missing or needs
+confirmation). Always use `bq` and `gcloud` from `PATH` — **never** prepend
+`$PWD` to `PATH`, auto-run `./kcmd`/`./bq`/`./gcloud`, crawl the filesystem,
+auto-install `kcmd` silently, write a stand-in wrapper, call Knowledge Catalog
+write APIs directly, or suggest/run unscoped `npm install kcmd`, `npx kcmd`, or
+`pip install kcmd`. If `kcmd` is missing or only a workspace `./kcmd` exists,
+read [references/navigate.md](references/navigate.md) §0 for the full
+verification, prompt-before-install (`@google-cloud/kcmd`), and user-local npm
+fallback procedure (state at the top of your reply that `kcmd` isn't installed
+and nothing was created/published yet, and ask to install it alongside your Gate
+1 plan).
 
 ```bash
 # `kcmd` = Step 0 resolved path (`kcmd`, `"$HOME/.local/bin/kcmd"`, or confirmed `./kcmd`); `bq` from PATH.
