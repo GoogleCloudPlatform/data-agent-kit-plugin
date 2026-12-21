@@ -55,17 +55,6 @@
   description: Indicates a pull request not ready for merge, due to either quality
     or timing.
 
-- name: 'autorelease: pending'
-  color: ededed
-  description: Release please needs to do its work on this.
-- name: 'autorelease: triggered'
-  color: ededed
-  description: Release please has triggered a release for this.
-- name: 'autorelease: tagged'
-  color: ededed
-  description: Release please has completed a release for this.
-
-  
 - name: 'docs: deploy-preview'
   color: BFDADC
   description: Label to trigger Github Action docs preview.
@@ -80,7 +69,3 @@
 - name: 'status: waiting for response'
   color: 8befd7
   description: 'Status: reviewer is awaiting feedback or responses from the author before proceeding.'
-
-- name: 'release-please:force-run'
-  color: bdca82
-  description: Manually trigger the release please workflow on a PR.
