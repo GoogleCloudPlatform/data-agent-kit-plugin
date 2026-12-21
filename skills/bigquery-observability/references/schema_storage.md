@@ -51,12 +51,12 @@ and **Dataset-Only** qualification categories:
 <!-- mdformat off -->
 | View Family | INFORMATION_SCHEMA View(s) | Qualification Scope | Syntax Pattern & Scoping Rules |
 | :--- | :--- | :--- | :--- |
-| **Storage Footprints** | `TABLE_STORAGE*` (`_BY_PROJECT`, `_BY_FOLDER`, `_BY_ORGANIZATION`), `TABLE_STORAGE_USAGE_TIMELINE*` | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.TABLE_STORAGE*``<br>• Storage billing models (Logical vs Physical) and daily usage integrals (`MiB * seconds`). |
-| **Tables & Metadata** | `TABLES`, `TABLE_OPTIONS`, `COLUMNS`, `COLUMN_FIELD_PATHS`, `VIEWS`, `MATERIALIZED_VIEWS` | **Dual-Scoped** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.{view_name}``<br>OR<br>`` `{project_id}`.`{dataset_id}`.INFORMATION_SCHEMA.{view_name}`` |
-| **Table Partitions** | `PARTITIONS` | **Dataset-Only** | `` `{project_id}`.`{dataset_id}`.INFORMATION_SCHEMA.PARTITIONS``<br>• Partition boundaries and storage tiers. Must be qualified with `{dataset_id}`. |
-| **Table Snapshots** | `TABLE_SNAPSHOTS` | **Dual-Scoped** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.TABLE_SNAPSHOTS``<br>OR<br>`` `{project_id}`.`{dataset_id}`.INFORMATION_SCHEMA.TABLE_SNAPSHOTS`` |
-| **Datasets & Replication** | `SCHEMATA`, `SCHEMATA_OPTIONS`, `SCHEMATA_REPLICAS*`, `SCHEMATA_LINKS`, `SHARED_DATASET_USAGE` | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.{view_name}``<br>• Dataset catalog, cross-region replication, and failover status. |
-| **Table Constraints** | `TABLE_CONSTRAINTS`, `KEY_COLUMN_USAGE` | **Dataset-Scoped** | `` `{project_id}`.`{dataset_id}`.INFORMATION_SCHEMA.{view_name}``<br>• Primary/foreign key constraints and participating columns (`{dataset_id}` is documented; `region-{region}` is also accepted at runtime). |
+| **Storage Footprints** | `TABLE_STORAGE*` (`_BY_PROJECT`, `_BY_FOLDER`, `_BY_ORGANIZATION`), `TABLE_STORAGE_USAGE_TIMELINE*` | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.TABLE_STORAGE* ``<br>• Storage billing models (Logical vs Physical) and daily usage integrals (`MiB * seconds`). |
+| **Tables & Metadata** | `TABLES`, `TABLE_OPTIONS`, `COLUMNS`, `COLUMN_FIELD_PATHS`, `VIEWS`, `MATERIALIZED_VIEWS` | **Dual-Scoped** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.{view_name} ``<br>OR<br>`` `{project_id}`.`{dataset_id}`.INFORMATION_SCHEMA.{view_name} `` |
+| **Table Partitions** | `PARTITIONS` | **Dataset-Only** | `` `{project_id}`.`{dataset_id}`.INFORMATION_SCHEMA.PARTITIONS ``<br>• Partition boundaries and storage tiers. Must be qualified with `{dataset_id}`. |
+| **Table Snapshots** | `TABLE_SNAPSHOTS` | **Dual-Scoped** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.TABLE_SNAPSHOTS ``<br>OR<br>`` `{project_id}`.`{dataset_id}`.INFORMATION_SCHEMA.TABLE_SNAPSHOTS `` |
+| **Datasets & Replication** | `SCHEMATA`, `SCHEMATA_OPTIONS`, `SCHEMATA_REPLICAS*`, `SCHEMATA_LINKS`, `SHARED_DATASET_USAGE` | **Region-Only** | `` `{project_id}`.`region-{region}`.INFORMATION_SCHEMA.{view_name} ``<br>• Dataset catalog, cross-region replication, and failover status. |
+| **Table Constraints** | `TABLE_CONSTRAINTS`, `KEY_COLUMN_USAGE` | **Dataset-Scoped** | `` `{project_id}`.`{dataset_id}`.INFORMATION_SCHEMA.{view_name} ``<br>• Primary/foreign key constraints and participating columns (`{dataset_id}` is documented; `region-{region}` is also accepted at runtime). |
 <!-- mdformat on -->
 
 ## 3. Storage Footprint, Partitions & Table Metadata Views
@@ -69,7 +69,7 @@ Daily historical storage usage time integral. This view is the definitive source
 of truth for Cloud Billing invoice storage charges across Active vs. Long-term
 and Logical vs. Physical billing tiers.
 
-#### Required IAM Permissions & Predefined Roles
+#### Required Identity and Access Management (IAM) Permissions & Predefined Roles
 
 *   **Project-Level (Least Privilege):** Requires `bigquery.tables.get` and
     `bigquery.tables.list` on the project. Granted by **BigQuery Metadata
@@ -209,7 +209,7 @@ project, along with creation times, DDL definitions, and replication statuses.
 | `replication_error` | `STRING` | Error String | Error details when `replication_status` indicates a materialized view replica issue. |
 | `replication_status` | `STRING` | Enum | Materialized view replica status (`'REPLICATION_STATUS_UNSPECIFIED'`, `'ACTIVE'`, `'SOURCE_DELETED'`, `'PERMISSION_DENIED'`, `'UNSUPPORTED_CONFIGURATION'`). |
 | `snapshot_time_ms` | `TIMESTAMP` | UTC Timestamp | For snapshots/clones, the time travel timestamp or creation timestamp on the base table. |
-| `sync_status` | `RECORD` | Struct | `STRUCT<last_completion_time TIMESTAMP, error_time TIMESTAMP, error STRUCT<reason STRING, location STRING, message STRING>>` sync status between primary and secondary replicas for cross-region / DR datasets (`NULL` on primary or un-replicated datasets). |
+| `sync_status` | `RECORD` | Struct | `STRUCT<last_completion_time TIMESTAMP, error_time TIMESTAMP, error STRUCT<reason STRING, location STRING, message STRING>>` sync status between primary and secondary replicas for cross-region / disaster recovery datasets (`NULL` on primary or un-replicated datasets). |
 | `table_catalog` | `STRING` | Project ID | Project name. |
 | `table_name` | `STRING` | Table ID | Table name. |
 | `table_schema` | `STRING` | Dataset ID | Dataset name. |
@@ -222,8 +222,8 @@ project, along with creation times, DDL definitions, and replication statuses.
 #### High-Level Description
 
 Lists all table-level configuration options specified in the DDL `OPTIONS(...)`
-clause, such as partition expiration, KMS encryption keys, and mandatory
-partition filter requirements.
+clause, such as partition expiration, Cloud Key Management Service (Cloud KMS)
+encryption keys, and mandatory partition filter requirements.
 
 #### Required IAM Permissions & Predefined Roles
 
@@ -348,7 +348,7 @@ tags, and data masking policies.
 | `is_system_defined` | `STRING` | `'YES'` / `'NO'` | `'YES'` if the column is created and managed automatically by BigQuery. |
 | `is_updatable` | `STRING` | Nullable | Always `NULL`. |
 | `ordinal_position` | `INT64` | Position | 1-indexed column ordinal position. |
-| `policy_tags` | `ARRAY<STRING>` | Resource Paths | Cloud Data Catalog policy tag resource paths for Column-Level Security (CLS). |
+| `policy_tags` | `ARRAY<STRING>` | Resource Paths | Data Catalog policy tag resource paths for Column-Level Security (CLS). |
 | `rounding_mode` | `STRING` | Enum | Rounding mode for `NUMERIC` / `BIGNUMERIC` columns. |
 | `table_catalog` | `STRING` | Project ID | Project name. |
 | `table_name` | `STRING` | Table ID | Table name. |
@@ -438,8 +438,8 @@ watermarks.
 | `table_schema` | `STRING` | Dataset ID | Dataset name. |
 | `table_name` | `STRING` | Table ID | Materialized View name. |
 | `last_refresh_time` | `TIMESTAMP` | UTC Timestamp | Last completed Materialized View refresh timestamp. |
-| `refresh_watermark` | `TIMESTAMP` | UTC Timestamp | Upstream base table data watermark incorporated into the MV cache. |
-| `last_refresh_status` | `RECORD` | Struct | Error details if the last automatic MV refresh failed (`reason`, `message`). |
+| `refresh_watermark` | `TIMESTAMP` | UTC Timestamp | Upstream base table data watermark incorporated into the materialized view cache. |
+| `last_refresh_status` | `RECORD` | Struct | Error details if the last automatic materialized view refresh failed (`reason`, `message`). |
 <!-- mdformat on -->
 
 <a id="sec-datasets"></a>
@@ -541,8 +541,8 @@ health, lag staleness, failover reservations, and backfill progress.
 
 #### High-Level Description
 
-Tracks linked datasets created via Analytics Hub data exchanges, Data Clean
-Rooms (DCR), and Cross-Project Shared Dataset usage.
+Tracks linked datasets created via BigQuery sharing (formerly Analytics Hub)
+data exchanges, Data Clean Rooms (DCR), and Cross-Project Shared Dataset usage.
 
 #### Required IAM Permissions & Predefined Roles
 
@@ -568,7 +568,7 @@ Rooms (DCR), and Cross-Project Shared Dataset usage.
 | `linked_schema_name` | `STRING` | Dataset ID | Subscriber linked dataset identifier. |
 | `linked_schema_org_display_name` | `STRING` | String | Organization name of the subscriber. |
 | `linked_schema_creation_time` | `TIMESTAMP` | UTC Timestamp | Creation timestamp of linked dataset. |
-| `shared_asset_id` | `STRING` | Asset ID | Analytics Hub listing or DCR asset identifier. |
+| `shared_asset_id` | `STRING` | Asset ID | BigQuery sharing listing or DCR asset identifier. |
 | `link_type` | `STRING` | Enum | `'ANALYTICS_HUB'`, `'DATA_CLEAN_ROOM'`. |
 <!-- mdformat on -->
 
