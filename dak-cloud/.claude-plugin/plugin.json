@@ -1,0 +1,81 @@
+{
+  "name": "dak-cloud",
+  "displayName": "Data Agent Kit (Cloud)",
+  "version": "0.2.0",
+  "description": "For claude.ai (web, desktop chat, and mobile). Data Agent Kit skills plus remote Google Cloud MCP connectors for BigQuery, Spanner, AlloyDB, Cloud SQL, Managed Service for Apache Spark, Knowledge Catalog, Cloud Storage, Bigtable, Firestore, Dataform, Managed Airflow, and Dataflow. After installing, connect each Google Cloud connector from the plugin's Connectors tab. For Claude Code and the CLI, install the full `dak` plugin instead.",
+  "author": {
+    "name": "Google LLC",
+    "email": "data-agent-kit@google.com"
+  },
+  "homepage": "https://cloud.google.com/products/data-agent-kit",
+  "repository": "https://github.com/GoogleCloudPlatform/data-agent-kit-plugin",
+  "license": "Apache-2.0",
+  "skills": "./skills/",
+  "mcpServers": {
+    "dak-bigquery": {
+      "type": "http",
+      "url": "https://bigquery.googleapis.com/mcp",
+      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/mcp/bin/mcp_proxy_bundle.cjs\" --print-headers https://bigquery.googleapis.com/mcp"
+    },
+    "dak-spanner": {
+      "type": "http",
+      "url": "https://spanner.googleapis.com/mcp",
+      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/mcp/bin/mcp_proxy_bundle.cjs\" --print-headers https://spanner.googleapis.com/mcp"
+    },
+    "dak-alloydb": {
+      "type": "http",
+      "url": "https://alloydb.googleapis.com/mcp",
+      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/mcp/bin/mcp_proxy_bundle.cjs\" --print-headers https://alloydb.googleapis.com/mcp"
+    },
+    "dak-cloudsql": {
+      "type": "http",
+      "url": "https://sqladmin.googleapis.com/mcp",
+      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/mcp/bin/mcp_proxy_bundle.cjs\" --print-headers https://sqladmin.googleapis.com/mcp"
+    },
+    "dak-spark": {
+      "type": "http",
+      "url": "https://dataproc.googleapis.com/mcp",
+      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/mcp/bin/mcp_proxy_bundle.cjs\" --print-headers https://dataproc.googleapis.com/mcp"
+    },
+    "dak-kc": {
+      "type": "http",
+      "url": "https://dataplex.googleapis.com/mcp",
+      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/mcp/bin/mcp_proxy_bundle.cjs\" --print-headers https://dataplex.googleapis.com/mcp"
+    },
+    "dak-gcs": {
+      "type": "http",
+      "url": "https://storage.googleapis.com/storage/mcp",
+      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/mcp/bin/mcp_proxy_bundle.cjs\" --print-headers https://storage.googleapis.com/storage/mcp"
+    },
+    "dak-bigtable": {
+      "type": "http",
+      "url": "https://bigtableadmin.googleapis.com/mcp",
+      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/mcp/bin/mcp_proxy_bundle.cjs\" --print-headers https://bigtableadmin.googleapis.com/mcp"
+    },
+    "dak-bigtable-data": {
+      "type": "http",
+      "url": "https://bigtable.googleapis.com/mcp",
+      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/mcp/bin/mcp_proxy_bundle.cjs\" --print-headers https://bigtable.googleapis.com/mcp"
+    },
+    "dak-firestore": {
+      "type": "http",
+      "url": "https://firestore.googleapis.com/mcp",
+      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/mcp/bin/mcp_proxy_bundle.cjs\" --print-headers https://firestore.googleapis.com/mcp"
+    },
+    "dak-dataform": {
+      "type": "http",
+      "url": "https://dataform.us-central1.rep.googleapis.com/mcp",
+      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/mcp/bin/mcp_proxy_bundle.cjs\" --print-headers https://dataform.us-central1.rep.googleapis.com/mcp"
+    },
+    "dak-composer": {
+      "type": "http",
+      "url": "https://composer.us-central1.rep.googleapis.com/mcp",
+      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/mcp/bin/mcp_proxy_bundle.cjs\" --print-headers https://composer.us-central1.rep.googleapis.com/mcp"
+    },
+    "dak-dataflow": {
+      "type": "http",
+      "url": "https://dataflow.us-central1.rep.googleapis.com/mcp",
+      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/mcp/bin/mcp_proxy_bundle.cjs\" --print-headers https://dataflow.us-central1.rep.googleapis.com/mcp"
+    }
+  }
+}

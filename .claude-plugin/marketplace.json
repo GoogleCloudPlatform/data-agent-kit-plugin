@@ -8,6 +8,11 @@
       "name": "dak",
       "source": "./",
       "description": "This plugin provides a specialized suite of skills for data engineers and database practitioners working on Google Cloud. It acts as an expert assistant, allowing you to use natural language prompts in your preferred coding agent to architect complex data pipelines, transform data with dbt, write Spark and BigQuery SQL notebooks, and orchestrate end-to-end workflows across GCP's data ecosystem."
+    },
+    {
+      "name": "dak-cloud",
+      "source": "./dak-cloud",
+      "description": "For claude.ai (web, desktop chat, and mobile). Data Agent Kit skills plus remote Google Cloud MCP connectors. After installing, connect each Google Cloud connector from the plugin's Connectors tab. For Claude Code and the CLI, install the full dak plugin instead."
     }
   ]
 }
