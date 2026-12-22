@@ -17,7 +17,7 @@ description: |
   - Troubleshooting failed Spark jobs or Dataproc batches (use @skill:gcp-spark-troubleshooting).
 license: Apache-2.0
 metadata:
-  version: v41
+  version: v44
   publisher: google
 ---
 
@@ -181,6 +181,15 @@ metadata:
         Initialize **Local Python** notebooks / Spark Connect with the two cells
         from step 1. Refer to `references/gcloud_dataproc.md` for detailed
         configuration.
+    *   **Isolate Slow Tasks in Dedicated Notebook Cells**: In notebooks
+        (`.ipynb`), put expensive operations that actually execute or
+        materialize work (e.g., `model.fit(...)` / ML training, hyperparameter
+        tuning, table writes, or heavy joins/aggregations that are materialized
+        or cached with an action) in their own cell, separate from downstream
+        evaluation, explainability, prediction formatting, and plotting, so a
+        bug in post-processing can be fixed and re-run in the live kernel
+        without repeating the slow job. Do **not** add extra materialization or
+        `.cache()` calls solely to isolate lazy transformations.
     *   **Production Logging**: In standalone production PySpark batch jobs and
         scripts (`.py`), you MUST use the standard Python `logging` module
         instead of `print()` statements for job lifecycle, progress, and record
@@ -287,6 +296,14 @@ Before submitting a job, verify:
     perform transformations, aggregations (`groupBy().agg()`), or data reduction
     (`limit()`, `sample()`) in Spark before converting small summaries to Pandas
     for plotting or display.
+-   [ ] **Avoid `.show()` 20-row truncation on metadata & small summaries**:
+    PySpark's `DataFrame.show()` defaults to `n=20` and `truncate=True`, so
+    `df.show()` or `df.show(truncate=False)` silently drops rows past 20. For
+    bounded catalog/metadata listings (`SHOW NAMESPACES`, `SHOW TABLES`,
+    `SHOW CATALOGS`, `DESCRIBE`) and small aggregated summaries, pass an
+    explicit row limit and `truncate=False` (e.g.,
+    `df.show(100, truncate=False)` or `df.limit(500).collect()`), while keeping
+    `.limit()` / aggregation guards for large data tables.
 -   [ ] **No inline pip install in Spark batch/script jobs**: NEVER run pip
     install or subprocess package installations inside PySpark batch scripts
     (the `%pip install` setup cell in generated notebooks is exempt). Pass
