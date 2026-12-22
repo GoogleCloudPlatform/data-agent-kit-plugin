@@ -5,20 +5,20 @@ cost-efficiency under `LOGICAL` or `PHYSICAL` storage billing.
 
 ## Table of Contents
 
--   [1. Evaluation Workflow](#1-evaluation-workflow) (Lines 23-87)
+-   [1. Evaluation Workflow](#1-evaluation-workflow) (Lines 23-89)
     -   [Step 1: Gather Target Metrics](#step-1-gather-target-metrics) (Lines
-        28-40)
+        28-42)
     -   [Step 2: Calculate Cost Comparison](#step-2-calculate-cost-comparison)
-        (Lines 42-67)
+        (Lines 44-69)
     -   [Step 3: Evaluate Decision Rules & Trade-offs](#step-3-evaluate-decision-rules-trade-offs)
-        (Lines 69-87)
+        (Lines 71-89)
 -   [2. Actionable Recommendations](#2-actionable-recommendations) (Lines
-    89-113)
+    91-115)
     -   [If Currently on Logical Billing:](#if-currently-on-logical-billing)
-        (Lines 94-103)
+        (Lines 96-105)
     -   [If Currently on Physical Billing:](#if-currently-on-physical-billing)
-        (Lines 105-113)
--   [3. Critical Footguns](#3-critical-footguns) (Lines 115-135)
+        (Lines 107-115)
+-   [3. Critical Footguns](#3-critical-footguns) (Lines 117-137)
 
 ## 1. Evaluation Workflow
 
@@ -30,11 +30,13 @@ billing models:
 Retrieve storage metrics from the regional `INFORMATION_SCHEMA.TABLE_STORAGE`
 view for the target dataset.
 
--   **Scope:** Query ``
-    `{project_id}`.`region-{location}`.INFORMATION_SCHEMA.TABLE_STORAGE``
-    filtered by `table_schema = '{dataset_id}'`, `table_type = 'BASE TABLE'`,
-    and non-zero storage (`total_physical_bytes + fail_safe_physical_bytes > 0`)
-    to isolate billable native base tables.
+-   **Scope:** Query
+    `{project_id}.region-{location}.INFORMATION_SCHEMA.TABLE_STORAGE` filtered
+    by `table_schema = @dataset_id` (bound via
+    `--parameter='dataset_id:STRING:{dataset_id}'` or API `queryParameters`),
+    `table_type = 'BASE TABLE'`, and non-zero storage
+    (`total_physical_bytes + fail_safe_physical_bytes > 0`) to isolate billable
+    native base tables.
 -   **Inputs Required:** `active_logical_bytes`, `long_term_logical_bytes`,
     `active_physical_bytes`, `long_term_physical_bytes`,
     `time_travel_physical_bytes`, and `fail_safe_physical_bytes`.
@@ -69,11 +71,11 @@ completes the active physical storage footprint).*
 ### Step 3: Evaluate Decision Rules & Trade-offs
 
 1.  **Break-Even Compression Threshold:**
-    -   *Baseline Ratio:* Physical rates (\$0.04/GiB active, \$0.02/GiB
-        long-term in US) are roughly **2x** Logical rates (\$0.02/GiB active,
-        \$0.01/GiB long-term). In standard US regions, data must compress
-        **better than 2:1 (>2x)** (`logical_volume / physical_volume > 2`)
-        before accounting for overhead.
+    -   *Baseline Ratio:* In standard US regions, Physical rates are roughly
+        **2x** Logical rates (verify current regional rates on
+        [BigQuery Storage Pricing](https://cloud.google.com/bigquery/pricing#storage-pricing)),
+        so data must compress **better than 2:1 (>2x)**
+        (`logical_volume / physical_volume > 2`) before accounting for overhead.
     -   *Regional & Contract Adjustments:* For non-US regions or enterprise
         contracts, calculate the specific `price_physical / price_logical` ratio
         dynamically using current rates from
