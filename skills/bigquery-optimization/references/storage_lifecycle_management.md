@@ -36,5 +36,12 @@ estimated_tt_savings = (
 -   **Logical Billing Applicability:** Time Travel and Fail-Safe bytes are free
     under `LOGICAL` billing; tuning `max_time_travel_hours` yields \$0 storage
     savings on Logical datasets.
--   **TTL Permanent Drop:** Data dropped via partition expiration cannot be
-    recovered once Time Travel + Fail-Safe windows elapse.
+-   **TTL Permanent Drop & Confirmation Gate:** Data dropped via partition
+    expiration (`partition_expiration_days` or
+    `default_partition_expiration_days`) cannot be recovered once Time Travel +
+    Fail-Safe windows elapse, and lowering `max_time_travel_hours` shortens the
+    point-in-time recovery window (historical data older than the new window—and
+    tables deleted while the shorter window is active—cannot be recovered even
+    if the window is later increased). Always state the operational impact and
+    obtain explicit user confirmation before executing any `ALTER TABLE` or
+    `ALTER SCHEMA` retention or TTL change.
