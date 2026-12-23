@@ -539,16 +539,75 @@ def _certificate_error(
 Transport = Callable[[urllib.request.Request, float], Tuple[int, bytes]]
 
 
+_ENDPOINT_HOST_RE = re.compile(
+    r"^([a-z0-9]+(?:-[a-z0-9]+)*-)?dataproc\.googleapis\.com\Z"
+)
+_RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*\Z")
+_PROJECT_ID_RE = re.compile(
+    r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*:)?"
+    r"[A-Za-z0-9_][A-Za-z0-9._-]*\Z"
+)
+
+
+def _validate_endpoint(endpoint: str) -> str:
+  """Validates and normalizes a Dataproc API endpoint URL."""
+  if not isinstance(endpoint, str) or any(
+      ch.isspace() or ord(ch) < 32 for ch in endpoint
+  ):
+    raise ValueError(f"Invalid Dataproc endpoint: {endpoint!r}")
+  try:
+    parsed = urllib.parse.urlsplit(endpoint)
+    port = parsed.port
+  except ValueError as e:
+    raise ValueError(f"Invalid Dataproc endpoint {endpoint!r}: {e}") from e
+  host = parsed.netloc.lower()
+  if (
+      parsed.scheme != "https"
+      or parsed.username is not None
+      or parsed.password is not None
+      or port is not None
+      or "@" in parsed.netloc
+      or ":" in parsed.netloc
+      or parsed.path not in ("", "/")
+      or parsed.query
+      or parsed.fragment
+      or "?" in endpoint
+      or "#" in endpoint
+      or not _ENDPOINT_HOST_RE.fullmatch(host)
+  ):
+    raise ValueError(
+        f"Invalid Dataproc endpoint {endpoint!r}: only HTTPS"
+        " dataproc.googleapis.com endpoints are allowed."
+    )
+  return f"https://{host}"
+
+
+def _validate_resource_id(name: str, value: Any) -> str:
+  if not isinstance(value, str) or not _RESOURCE_ID_RE.fullmatch(value):
+    raise ValueError(f"Invalid {name}: {value!r}")
+  return value
+
+
+def _validate_project_id(name: str, value: Any) -> str:
+  if not isinstance(value, str) or not _PROJECT_ID_RE.fullmatch(value):
+    raise ValueError(f"Invalid {name}: {value!r}")
+  return value
+
+
 def _urllib_transport(
     request: urllib.request.Request, timeout: float
 ) -> Tuple[int, bytes]:
-  try:
-    with urllib.request.urlopen(
-        request, timeout=timeout, context=ssl_context()
-    ) as resp:
-      return resp.status, resp.read()
-  except urllib.error.HTTPError as e:
-    return e.code, e.read()
+  """Sends one HTTPS request without following redirects."""
+  opener = urllib.request.OpenerDirector()
+  for handler in (
+      urllib.request.ProxyHandler(),
+      urllib.request.HTTPSHandler(context=ssl_context()),
+      urllib.request.UnknownHandler(),
+  ):
+    opener.add_handler(handler)
+  with opener.open(request, timeout=timeout) as resp:
+    return resp.status, resp.read()
 
 
 _DEBUG_CAUSE = re.compile(r"(?:Exception|Error): ([^;]+)")
@@ -642,17 +701,27 @@ class SparkApplicationsClient:
   ):
     if bool(batch_id) == bool(session_id):
       raise ValueError("Specify exactly one of batch_id or session_id.")
+    project = _validate_project_id("project", project)
+    region = _validate_resource_id("region", region)
     kind, workload = (
-        ("batches", batch_id) if batch_id else ("sessions", session_id)
+        ("batches", _validate_resource_id("batch_id", batch_id))
+        if batch_id
+        else ("sessions", _validate_resource_id("session_id", session_id))
     )
+    self._endpoint = _validate_endpoint(endpoint)
     self.parent = f"projects/{project}/locations/{region}/{kind}/{workload}"
+    self._parent_path = (
+        f"projects/{urllib.parse.quote(project, safe='')}/locations/"
+        f"{urllib.parse.quote(region, safe='')}/{kind}/"
+        f"{urllib.parse.quote(workload, safe='')}"
+    )
     self.workload_id = workload
-    self._endpoint = endpoint.rstrip("/")
     self._tokens = token_provider or GcloudTokenProvider()
     self._transport = transport or _urllib_transport
     self._sleep = sleep
 
   def app_name(self, app_id: str) -> str:
+    app_id = _validate_resource_id("app_id", app_id)
     return f"{self.parent}/sparkApplications/{app_id}"
 
   def call(
@@ -678,11 +747,16 @@ class SparkApplicationsClient:
     """
     query: Dict[str, Any] = {}
     if method == "search":
-      path = f"{self.parent}/sparkApplications:search"
+      path = f"{self._parent_path}/sparkApplications:search"
     else:
       if not app_id:
         raise ValueError(f"{method} requires a Spark application ID.")
-      path = f"{self.app_name(app_id)}:{method}"
+      app_id = _validate_resource_id("app_id", app_id)
+      path = (
+          f"{self._parent_path}/sparkApplications/"
+          f"{urllib.parse.quote(app_id, safe='')}:"
+          f"{urllib.parse.quote(method, safe='')}"
+      )
       query["parent"] = self.parent
     for key, value in (params or {}).items():
       if value is None or (isinstance(value, str) and not value):
@@ -784,7 +858,7 @@ class SparkApplicationsClient:
       DataprocApiError: If the workload has no Spark application yet.
     """
     if app_id:
-      return app_id, {}, 1
+      return _validate_resource_id("app_id", app_id), {}, 1
     apps = self.search_applications()
     if not apps:
       raise DataprocApiError(
@@ -798,7 +872,7 @@ class SparkApplicationsClient:
     if not resolved:
       raw = apps[0].get("name") or ""
       resolved = raw.rsplit("/", 1)[-1] if "/sparkApplications/" in raw else raw
-    return resolved, info, len(apps)
+    return _validate_resource_id("app_id", resolved), info, len(apps)
 
 
 # ------------------------------------------------------------------------------
