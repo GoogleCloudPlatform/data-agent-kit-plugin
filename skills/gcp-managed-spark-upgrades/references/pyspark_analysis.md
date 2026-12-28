@@ -9,8 +9,8 @@ Spark migration notes, including PySpark's).
 ## Procedure
 
 1.  Take the target's Python version and preinstalled Python libraries from its
-    component page and sub-minor library upgrades page ("Component Versions" in
-    `spark_migration_reference.md`).
+    component page and the cluster release notes or Serverless library upgrades
+    page ("Component Versions" in `spark_migration_reference.md`).
 2.  Scan every `.py` file and configuration script as sections 1–3 below
     describe, and check the Spark migration notes, PySpark's included, as "Spark
     Migration Notes" in `spark_migration_reference.md` describes. If the job
@@ -133,9 +133,9 @@ python3 -m pip install --dry-run --ignore-installed --only-binary=:all: --python
 - Include dependencies declared outside the manifest: the `dataproc:pip.packages` and `dataproc:conda.packages` cluster properties and packages installed by initialization actions (clusters), or packages baked into a custom container (Serverless).
 - `--only-binary=:all:` fails for packages that publish no wheels. Check those packages manually; the failure alone doesn't prove an incompatibility.
 -   Compare the resolved versions with the packages preinstalled on the target
-    (both the component page and the deployment's sub-minor library upgrades
-    page in `spark_migration_reference.md`, including any breaking-change
-    `Remarks` or `ml-ubuntu`-specific notes). Flag pins that conflict with them,
+    (both the component page and the cluster release notes or Serverless
+    sub-minor library upgrades page in `spark_migration_reference.md`,
+    including any breaking-change `Remarks`). Flag pins that conflict with them,
     and flag any `pyspark` pin that differs from `<TARGET_SPARK>`: the platform
     provides PySpark, and an installed copy can shadow it.
 - For Conda environment files, resolve with `conda` or `mamba` only if one is already installed; otherwise review the channels and pins manually (section 3). Never fetch PyPI (`pypi.org`) or Anaconda (`anaconda.org`) web pages to look up unpinned package names—only explicit version pins and the target image's preinstalled component table need comparison.
