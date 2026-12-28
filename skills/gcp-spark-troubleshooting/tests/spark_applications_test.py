@@ -386,16 +386,66 @@ class SslContextTest(unittest.TestCase):
     response.__enter__.return_value.status = 200
     response.__enter__.return_value.read.return_value = b"{}"
     request = urllib.request.Request("https://dataproc.googleapis.com/v1/x")
+    seen_openers = []
+
+    def fake_open(opener_self, req, timeout=None):
+      seen_openers.append((opener_self, req, timeout))
+      return response
+
     with mock.patch.object(
         spark_applications, "ssl_context", return_value=context
     ), mock.patch.object(
-        spark_applications.urllib.request, "urlopen", return_value=response
-    ) as urlopen:
+        urllib.request.OpenerDirector,
+        "open",
+        autospec=True,
+        side_effect=fake_open,
+    ):
       result = spark_applications._urllib_transport(  # pylint: disable=protected-access
           request, 5
       )
     self.assertEqual(result, (200, b"{}"))
-    urlopen.assert_called_once_with(request, timeout=5, context=context)
+    opener, req, timeout = seen_openers[0]
+    self.assertEqual((req, timeout), (request, 5))
+    allowed_handlers = {
+        urllib.request.ProxyHandler,
+        urllib.request.HTTPSHandler,
+        urllib.request.UnknownHandler,
+    }
+    self.assertLessEqual({type(h) for h in opener.handlers}, allowed_handlers)
+    https = [
+        h for h in opener.handlers if isinstance(h, urllib.request.HTTPSHandler)
+    ]
+    self.assertEqual(len(https), 1)
+    self.assertIs(https[0]._context, context)  # pylint: disable=protected-access
+
+  def test_transport_blocks_redirects_and_non_https_schemes(self):
+    calls = []
+
+    class _RedirectHandler(urllib.request.HTTPSHandler):
+
+      def https_open(self, req):
+        calls.append(req.full_url)
+        return urllib.request.addinfourl(
+            io.BytesIO(b"redirect"),
+            {"Location": "https://evil.example/steal"},
+            req.full_url,
+            code=302,
+        )
+
+    url = "https://dataproc.googleapis.com/v1/x"
+    transport = spark_applications._urllib_transport  # pylint: disable=protected-access
+    with mock.patch.object(
+        spark_applications.urllib.request,
+        "HTTPSHandler",
+        side_effect=lambda context=None: _RedirectHandler(context=context),
+    ):
+      self.assertEqual(
+          transport(urllib.request.Request(url), 5), (302, b"redirect")
+      )
+    self.assertEqual(calls, [url])
+    for blocked in ("http://127.0.0.1:8080/v1/x", "file:///etc/passwd"):
+      with self.assertRaises(urllib.error.URLError):
+        transport(urllib.request.Request(blocked), 5)
 
 
 class ClientTest(unittest.TestCase):
@@ -682,6 +732,96 @@ class ClientTest(unittest.TestCase):
     with self.assertRaises(spark_applications.DataprocApiError) as ctx:
       client.resolve_application()
     self.assertIn("No Spark application found", str(ctx.exception))
+
+  def test_endpoint_and_resource_id_validation(self):
+    default_ep = spark_applications.DEFAULT_ENDPOINT
+    regional = "https://us-central1-dataproc.googleapis.com"
+    for raw, expected in (
+        (f"{default_ep}/", default_ep),
+        (regional.upper(), regional),
+    ):
+      client = spark_applications.SparkApplicationsClient(
+          "p", "us-central1", batch_id="b1", endpoint=raw
+      )
+      self.assertEqual(client._endpoint, expected)  # pylint: disable=protected-access
+
+    tokens, transport = mock.Mock(), mock.Mock()
+    for bad_ep in (
+        "",
+        "http://dataproc.googleapis.com",
+        "http://127.0.0.1:8080",
+        "https://evil.example",
+        "https://dataproc.googleapis.com:443",
+        "https://user@dataproc.googleapis.com",
+        "https://dataproc.googleapis.com/v1",
+        "https://dataproc.googleapis.com?a=1",
+        "https://dataproc.googleapis.com?",
+        "https://dataproc.googleapis.com#f",
+        "https://dataproc.googleapis.com#",
+        "https://-dataproc.googleapis.com",
+        "https://dataproc.googleapis.com\n",
+        " https://dataproc.googleapis.com",
+    ):
+      with self.subTest(bad_ep), self.assertRaises(ValueError):
+        spark_applications.SparkApplicationsClient(
+            "p", "us-central1", batch_id="b1", endpoint=bad_ep,
+            token_provider=tokens, transport=transport,
+        )
+    tokens.token.assert_not_called()
+    transport.assert_not_called()
+
+    client, fake_transport, _ = _client([])
+    for bad_id in (".", "..", "../../steal", "-bad", "--flags-file=x", "a?b"):
+      for kwargs in (
+          dict(project=bad_id, region="us-central1", batch_id="b1"),
+          dict(project="p1", region=bad_id, batch_id="b1"),
+          dict(project="p1", region="us-central1", batch_id=bad_id),
+          dict(project="p1", region="us-central1", session_id=bad_id),
+      ):
+        with self.assertRaises(ValueError):
+          spark_applications.SparkApplicationsClient(**kwargs)
+      with self.assertRaises(ValueError):
+        client.app_name(bad_id)
+      with self.assertRaises(ValueError):
+        client.call("summarizeJobs", bad_id)
+      with self.assertRaises(ValueError):
+        client.resolve_application(bad_id)
+    self.assertEqual(fake_transport.requests, [])
+
+    # Legacy domain-scoped project IDs are allowed without double-encoding
+    # query["parent"], while `:` remains rejected on non-project IDs.
+    domain_transport = _FakeTransport([(200, {"jobsSummary": {}})])
+    domain_client = spark_applications.SparkApplicationsClient(
+        "google.com:my-project",
+        "us-central1",
+        batch_id="b1",
+        token_provider=_FakeTokens(),
+        transport=domain_transport,
+    )
+    domain_client.call("summarizeJobs", "app-1")
+    self.assertEqual(
+        domain_transport.path(0),
+        "/v1/projects/google.com%3Amy-project/locations/us-central1/"
+        "batches/b1/sparkApplications/app-1:summarizeJobs",
+    )
+    self.assertEqual(
+        domain_transport.query(0)["parent"],
+        ["projects/google.com:my-project/locations/us-central1/batches/b1"],
+    )
+    for bad_proj in ("..:p1", "google.com:..", "a:b:c", ":p1"):
+      with self.assertRaises(ValueError):
+        spark_applications.SparkApplicationsClient(
+            bad_proj, "us-central1", batch_id="b1"
+        )
+    with self.assertRaises(ValueError):
+      domain_client.call("summarizeJobs", "app:1")
+
+    bad_resolved_client, _, _ = _client([(
+        200,
+        {"sparkApplications": [{"application": {"applicationId": "../evil"}}]},
+    )])
+    with self.assertRaises(ValueError):
+      bad_resolved_client.resolve_application()
 
 
 class TokenProviderTest(unittest.TestCase):
@@ -1144,6 +1284,24 @@ class MainTest(unittest.TestCase):
       code = spark_applications.main(["--batch_id", "b", "--project", "p"])
     self.assertEqual(code, 1)
     self.assertIn("Error: boom", err.getvalue())
+
+  def test_invalid_endpoint_and_batch_id_fail_before_network_or_tokens(self):
+    with mock.patch.object(
+        spark_applications, "_urllib_transport"
+    ) as transport, mock.patch.object(
+        spark_applications, "_fetch_gcloud_token"
+    ) as token_fetch, mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+      code = spark_applications.main([
+          "--project=p1",
+          "--region=us-central1",
+          "--batch_id=../../steal",
+          "--endpoint=http://127.0.0.1:8080",
+          "--action=summary",
+      ])
+    self.assertEqual(code, 1)
+    self.assertIn("Error:", err.getvalue())
+    transport.assert_not_called()
+    token_fetch.assert_not_called()
 
 
 if __name__ == "__main__":
