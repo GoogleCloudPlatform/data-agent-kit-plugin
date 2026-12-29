@@ -108,10 +108,23 @@ same spark session.
 
 > [!IMPORTANT]
 > - **Runtime JARs**:
->   - **Dataproc Serverless**: Iceberg and `iceberg-gcp` (`GCSFileIO`) JARs are pre-installed on `/usr/lib/spark/jars/` by default. Do **NOT** pass `spark.jars.packages=org.apache.iceberg:...` when submitting serverless batches.
+>   - **Dataproc Serverless**: Iceberg and `iceberg-gcp` (`GCSFileIO`) JARs are
+>     pre-installed on the default classpath in runtime `2.3+`. Pass
+>     `--version=2.3` (or newer) on `gcloud dataproc batches submit` when
+>     configuring the catalog in PySpark code (on default runtime `2.2`,
+>     Iceberg JARs are only linked onto `/usr/lib/spark/jars/` if
+>     `spark.sql.catalog.<BUCKET_NAME>.rest.auth.type` is set to
+>     `org.apache.iceberg.gcp.auth.GoogleAuthManager` via `--properties`). Do
+>     **NOT** pass `spark.jars.packages=org.apache.iceberg:...` when submitting
+>     serverless batches.
 >   - **Dataproc on GCE Clusters**: Enable `--optional-components=ICEBERG` at cluster creation (which adds `/usr/lib/iceberg/lib/*` to `SPARK_DIST_CLASSPATH`), or pass `/usr/lib/iceberg/lib/*` via `--jars` if submitting to a cluster without the optional component.
 > - **Warehouse URI & Catalog Name**: For a GCS-backed BigLake catalog, the catalog name `<BUCKET_NAME>` must match the GCS bucket name, and `spark.sql.catalog.<BUCKET_NAME>.warehouse` **MUST** be the root GCS bucket URI (`gs://<BUCKET_NAME>`) without any subfolder path. Passing a subfolder (e.g. `gs://<BUCKET_NAME>/warehouse`) causes `BadRequestException: Bucket name is invalid`.
 > - **Catalog Provisioning & IAM**: Before creating namespaces or writing tables, ensure the BigLake Iceberg catalog exists (`gcloud biglake iceberg catalogs create <BUCKET_NAME> --catalog-type=gcs-bucket --project=<CATALOG_PROJECT_ID>`) and the execution service account has `roles/biglake.admin` and `roles/storage.objectUser` on the catalog bucket.
+> - **Active Project Scoping**: Always scope BigLake catalog lookup and
+>   provisioning (`--project=<PROJECT_ID>`) to the project explicitly requested
+>   by the user or, if unspecified, the active `gcloud config get project`.
+>   Never fall back to the active service account's home project, which can
+>   resolve to an unrelated catalog with the same name.
 
 Example with GCS storage:
 
@@ -169,6 +182,23 @@ df = (
     spark.read.format("iceberg")
     .load("`<CATALOG_NAME>`.<NAMESPACE_NAME>.<TABLE_NAME>")
 )
+```
+
+-   [!IMPORTANT] **Listing catalog metadata without silent truncation**:
+    PySpark's `.show()` defaults to `n=20` (and `truncate=True` when omitted),
+    so `df.show(truncate=False)` silently truncates listings at 20 rows. When
+    running bounded metadata queries (`SHOW NAMESPACES`, `SHOW TABLES`,
+    `SHOW CATALOGS`, `DESCRIBE`), always pass an explicit row limit and
+    `truncate=False` (or iterate a bounded `.collect()`):
+
+```python
+# Pass an explicit row limit so catalogs with >20 entries are not silently truncated
+spark.sql("SHOW NAMESPACES IN `<CATALOG_NAME>`").show(100, truncate=False)
+# Or for programmatic inspection (keep .limit() bounded for driver safety):
+namespaces = [
+    r[0]
+    for r in spark.sql("SHOW NAMESPACES IN `<CATALOG_NAME>`").limit(500).collect()
+]
 ```
 
 ## Writing to BigLake Iceberg Catalog
