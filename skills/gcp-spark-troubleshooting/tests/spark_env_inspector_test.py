@@ -41,8 +41,9 @@ class _FakeGcloud:
   def __call__(self, args):
     self.calls.append(list(args))
     cmd_str = " ".join(args)
+    positional_str = " ".join(a for a in args if not a.startswith("-"))
     for prefix, response in self._handlers.items():
-      if cmd_str.startswith(prefix):
+      if cmd_str.startswith(prefix) or positional_str.startswith(prefix):
         if callable(response):
           return response(args)
         code, payload, stderr = response
@@ -1824,6 +1825,12 @@ class SparkEnvInspectorClasspathTest(unittest.TestCase):
         "environmentConfig": {"executionConfig": {}},
     }
     malformed_secret = "projects/sec-proj/secrets/pg-pass/extra/segment"
+    self.assertEqual(
+        spark_env_inspector._parse_secret_ref(  # pylint: disable=protected-access
+            "my-gcp-project", malformed_secret
+        ),
+        ("my-gcp-project", malformed_secret),
+    )
     runner = _FakeGcloud({
         "dataproc batches describe batch-custom-ver": (0, batch_payload, ""),
         "projects describe my-gcp-project": (
@@ -1832,11 +1839,9 @@ class SparkEnvInspectorClasspathTest(unittest.TestCase):
             "",
         ),
         "projects get-iam-policy my-gcp-project": (0, {"bindings": []}, ""),
-        f"secrets versions list {malformed_secret}": (0, [], ""),
-        f"secrets get-iam-policy {malformed_secret}": (0, {"bindings": []}, ""),
     })
 
-    code, stdout, _ = _run_cli(
+    bad_code, _, bad_stderr = _run_cli(
         [
             "--project=my-gcp-project",
             "--batch_id=batch-custom-ver",
@@ -1846,16 +1851,23 @@ class SparkEnvInspectorClasspathTest(unittest.TestCase):
         ],
         runner,
     )
+    self.assertEqual(bad_code, 1)
+    self.assertIn("Invalid secret_id", bad_stderr)
+    self.assertEqual(runner.calls, [])
+
+    code, stdout, _ = _run_cli(
+        [
+            "--project=my-gcp-project",
+            "--batch_id=batch-custom-ver",
+            "--action=identity",
+            "--format=json",
+        ],
+        runner,
+    )
     self.assertEqual(code, 0)
     id_report = json.loads(stdout)
     self.assertEqual(
         id_report["user_workload_authentication_type"], "SERVICE_ACCOUNT"
-    )
-    self.assertEqual(
-        id_report["secret_inspection"]["secret_project"], "my-gcp-project"
-    )
-    self.assertEqual(
-        id_report["secret_inspection"]["secret_id"], malformed_secret
     )
 
     cp_code, cp_stdout, _ = _run_cli(
@@ -3223,13 +3235,15 @@ def _verdict_runner(
     )
 
   def _peering_routes(args):
-    found = (peering_routes or {}).get(args[4], [])
+    peer_name = args[args.index("--") + 1] if "--" in args else args[4]
+    found = (peering_routes or {}).get(peer_name, [])
     if isinstance(found, int):
       return _response(found, [])
     return 0, json.dumps(found), ""
 
   def _router_status(args):
-    found = (router_status or {}).get(args[3])
+    router_name = args[args.index("--") + 1] if "--" in args else args[3]
+    found = (router_status or {}).get(router_name)
     if found is None:
       return _response(1, {})
     return 0, json.dumps(found), ""
@@ -4999,6 +5013,209 @@ class DeletedClusterAuditLogFallbackTest(unittest.TestCase):
 
     args_job = parser.parse_args(["--job-id=j1", "--action=classpath"])
     self.assertEqual(args_job.job_id, "j1")
+
+  def test_gcloud_flags_and_format_precede_double_dash_separator(self):
+    batch = {
+        "state": "SUCCEEDED",
+        "runtimeConfig": {"version": "2.2"},
+        "environmentConfig": {"executionConfig": {}},
+    }
+    runner = _FakeGcloud({
+        "dataproc batches describe b1": (0, batch, ""),
+        "projects describe p1": (0, {"projectNumber": "123"}, ""),
+        "projects get-iam-policy p1": (0, {"bindings": []}, ""),
+        "secrets versions list s1": (0, [], ""),
+        "secrets get-iam-policy s1": (0, {"bindings": []}, ""),
+    })
+    code, _, stderr = _run_cli(
+        [
+            "--project=p1",
+            "--region=us-central1",
+            "--batch_id=b1",
+            "--action=identity",
+            "--secret_id=projects/sec-p/secrets/s1",
+            "--format=json",
+        ],
+        runner,
+    )
+    self.assertEqual(code, 0, msg=stderr)
+    self.assertEqual(
+        runner.calls,
+        [
+            [
+                "dataproc", "batches", "describe", "--project=p1",
+                "--region=us-central1", "--format=json", "--", "b1",
+            ],
+            ["projects", "describe", "--format=json", "--", "p1"],
+            ["projects", "get-iam-policy", "--format=json", "--", "p1"],
+            [
+                "secrets", "versions", "list", "--project=sec-p",
+                "--format=json", "--", "s1",
+            ],
+            [
+                "secrets", "get-iam-policy", "--project=sec-p",
+                "--format=json", "--", "s1",
+            ],
+        ],
+    )
+    with mock.patch.object(
+        spark_env_inspector.shutil, "which", return_value="/usr/bin/gcloud"
+    ), mock.patch.object(
+        spark_env_inspector.subprocess,
+        "run",
+        return_value=subprocess.CompletedProcess([], 0, "{}", ""),
+    ) as mock_run:
+      spark_env_inspector._default_gcloud_runner(  # pylint: disable=protected-access
+          ["projects", "describe", "--format=json", "--", "p1"]
+      )
+    self.assertEqual(
+        mock_run.call_args.args[0],
+        [
+            "/usr/bin/gcloud", "projects", "describe",
+            "--format=json", "--quiet", "--", "p1",
+        ],
+    )
+
+  def test_invalid_resource_ids_rejected_before_invoking_gcloud(self):
+    bad_ids = (
+        "../../sessions?pageSize=5#", "--flags-file=/etc/passwd",
+        "..", ".", "-bad", "a/b",
+    )
+    base = ["--project=p1", "--region=us-central1", "--action=classpath"]
+    for bad in bad_ids:
+      cases = (
+          [*base, f"--batch_id={bad}"],
+          [*base, f"--session_id={bad}"],
+          [*base, f"--job_id={bad}"],
+          [f"--project={bad}", "--batch_id=b1", "--action=classpath"],
+          [f"--region={bad}", "--batch_id=b1", "--action=classpath"],
+          [f"--batch_id={bad}", "--action=classpath"],
+          [
+              "--project=p1",
+              f"--region={bad}",
+              "--batch_id=b1",
+              "--action=classpath",
+          ],
+          [
+              "--project=p1",
+              "--batch_id=b1",
+              "--action=identity",
+              f"--secret_id={bad}",
+          ],
+          [
+              "--project=p1", "--batch_id=b1", "--action=identity",
+              f"--secret_id=projects/{bad}/secrets/s1",
+          ],
+      )
+      for argv in cases:
+        runner = _FakeGcloud({})
+        code, _, stderr = _run_cli(argv, runner)
+        self.assertEqual((code, runner.calls), (1, []), msg=f"argv={argv}")
+        self.assertIn("Error:", stderr)
+
+    bad_cluster = _FakeGcloud({
+        "dataproc jobs describe j1": (
+            0, {"placement": {"clusterName": "--flags-file=/etc/passwd"}}, ""
+        ),
+    })
+    code, _, stderr = _run_cli([*base, "--job_id=j1"], bad_cluster)
+    self.assertEqual((code, len(bad_cluster.calls)), (1, 1))
+    self.assertIn("Invalid cluster_name", stderr)
+
+    # Legacy domain-scoped project IDs are accepted for project/secret_project
+    # (while `:` remains rejected on workload IDs and malformed domains).
+    domain_runner = _FakeGcloud({
+        "dataproc batches describe b1": (
+            0,
+            {"state": "SUCCEEDED", "runtimeConfig": {"version": "2.2"}},
+            "",
+        ),
+        "projects describe google.com:my-proj": (
+            0, {"projectNumber": "123"}, ""
+        ),
+        "projects get-iam-policy google.com:my-proj": (0, {"bindings": []}, ""),
+        "secrets versions list s1": (0, [], ""),
+        "secrets get-iam-policy s1": (0, {"bindings": []}, ""),
+    })
+    ok_code, _, ok_err = _run_cli(
+        [
+            "--project=google.com:my-proj",
+            "--batch_id=b1",
+            "--action=identity",
+            "--secret_id=projects/google.com:sec-proj/secrets/s1",
+            "--format=json",
+        ],
+        domain_runner,
+    )
+    self.assertEqual(ok_code, 0, msg=ok_err)
+    for bad_argv in (
+        [
+            "--project=google.com:my-proj",
+            "--batch_id=b:1",
+            "--action=classpath",
+        ],
+        ["--project=..:my-proj", "--batch_id=b1", "--action=classpath"],
+    ):
+      empty_runner = _FakeGcloud({})
+      bad_rc, _, _ = _run_cli(bad_argv, empty_runner)
+      self.assertEqual((bad_rc, empty_runner.calls), (1, []))
+
+    # BGP router omitting `region` falls back to the workload region, while an
+    # invalid `router["region"]` tail is rejected before `routers get-status`.
+    fallback_runner = _verdict_runner(
+        routers=[{
+            "name": "no-region-rtr",
+            "network": _VERDICT_NETWORK_URI,
+            "bgpPeers": [{"name": "p1"}],
+        }],
+        router_status={
+            "no-region-rtr": {
+                "result": {
+                    "bestRoutes": [
+                        {"destRange": "10.99.0.0/16", "nextHopIp": "1.2.3.4"}
+                    ]
+                }
+            }
+        },
+    )
+    report = _network_report(fallback_runner, "10.99.1.1")
+    self.assertEqual(report["route_verdict"]["route"]["name"], "no-region-rtr")
+    (status_call,) = [
+        c
+        for c in fallback_runner.calls
+        if c[:3] == ["compute", "routers", "get-status"]
+    ]
+    self.assertIn("--region=us-central1", status_call)
+
+    bad_rtr_runner = _verdict_runner(
+        routers=[{
+            "name": "bad-region-rtr",
+            "network": _VERDICT_NETWORK_URI,
+            "region": "projects/p/regions/--flags-file",
+            "bgpPeers": [{"name": "p1"}],
+        }],
+    )
+    with self.assertRaises(spark_env_inspector.InspectorError):
+      _network_report(bad_rtr_runner, "10.99.1.1")
+    self.assertFalse(
+        any(
+            c[:3] == ["compute", "routers", "get-status"]
+            for c in bad_rtr_runner.calls
+        )
+    )
+
+    bad_default_proj = _FakeGcloud({
+        "config get-value project": (0, "--flags-file=evil\n", ""),
+    })
+    dp_code, _, dp_err = _run_cli(
+        ["--batch_id=b1", "--action=identity", "--secret_id=s1"],
+        bad_default_proj,
+    )
+    self.assertEqual(dp_code, 1)
+    self.assertIn("Invalid project", dp_err)
+    self.assertEqual(
+        bad_default_proj.calls, [["config", "get-value", "project"]]
+    )
 
 
 if __name__ == "__main__":

@@ -134,9 +134,10 @@ Rules about the data:
 
 ## 3. Language and result semantics
 
-A rule is a single Python expression (no statements), evaluated with
-ordinary Python semantics. All Python builtins are available, plus these
-helpers:
+A rule is a single Python expression (no statements), evaluated with a
+restricted AST evaluator. Safe builtins (`abs`, `all`, `any`, `bool`, `float`,
+`int`, `len`, `list`, `max`, `min`, `round`, `set`, `sorted`, `str`, `sum`,
+`tuple`) are available, plus these helpers:
 
 -   `ratio(a, b)`: `a / b`, or `0.0` when `b` is zero. Stage telemetry is full
     of zero denominators, so prefer it to `/`.
@@ -144,10 +145,10 @@ helpers:
 -   `seconds_between(start, end)`: seconds between two timestamps, or `0.0` if
     either is unset.
 
-The expression is not sandboxed: rules are written by the agent for the job
-in front of it, and run with the same access as the script. Before it runs,
-every free name must be a variable from section 2, a helper or a builtin, so a
-misspelled variable is reported up front.
+Expressions run in a restricted evaluator with no access to imports, file I/O,
+or private attributes. Before a rule runs, every free name must be a variable
+from section 2, a helper, or an allowlisted built-in, so a misspelled variable
+is reported up front.
 
 -   **Numbers** are ordinary Python numbers: `int` and `float` mix freely and
     `/` always yields a float. Division by zero raises `ZeroDivisionError`,

@@ -143,3 +143,29 @@ final_model = Pipeline(
     stages=[assembler, LinearRegression(regParam=best["regParam"])]
 ).fit(train)
 ```
+
+--------------------------------------------------------------------------------
+
+## Native Spark ML Profiling & Drift Monitoring
+
+Set `spark.dataproc.ai.functions.enabled=true` as a static runtime property on
+Dataproc Serverless (`2.3.47+`, `4.0`)—both Iceberg and native AI functions are
+built into the runtime (no `SET` at runtime, no custom JARs, no
+`spark.sql.extensions` override needed; setting an Iceberg-only
+`spark.sql.extensions` override clobbers `AiFunctionsExtensionsProvider`; omit
+`drift_type`):
+
+```sql
+SELECT * FROM ml_profile_metrics(TABLE(<CATALOG>.<NAMESPACE>.<TABLE>));
+
+SELECT column_name, population_stability_index, ks_test.statistic AS ks_statistic, percent_null_delta
+FROM ml_drift_metrics(
+  TABLE(SELECT * FROM <CATALOG>.<NAMESPACE>.<BASELINE_TABLE>),
+  TABLE(SELECT * FROM <CATALOG>.<NAMESPACE>.<INFERENCE_TABLE>)
+)
+WHERE column_name <> ':table';
+```
+
+For delta-window, Iceberg materialization, and Orchestration Pipelines
+templates, use `@skill:model-drift-detection` (`references/spark_drift_sql.md`
+and `references/orchestration_pipelines_drift.md`).
