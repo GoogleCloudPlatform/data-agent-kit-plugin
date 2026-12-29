@@ -674,6 +674,7 @@ message AirflowTaskAction {
 }
 
 ## Orchestration Pipeline YAML File example
+
 ```yaml
 modelVersion: "1.0"  # DSL schema version (always "1.0", even for v1.2.X CLI features). MUST be quoted to avoid float parsing errors.
 pipelineId: sample_orchestration
@@ -772,6 +773,7 @@ actions:
 ```
 
 ## Key Schema Reminders:
+
 1. **Action Key**: Use `- pyspark:`, `- notebook:`, `- sql:`, `- pipeline:`, `- python:`, `- dataIngestion:`, `- orchestrationPipeline:`, `- ai:`, or `- airflowTask:` directly as the key (camelCase, like all other YAML fields). Do NOT use `- type: pyspark`.
 2. **Dataproc Engine**: Under `dataprocOnGce`, you **MUST** specify either `existingCluster` (with `clusterName`) or `ephemeralCluster` (with `clusterName` and `resourceProfile`). For Serverless Dataproc, use `dataprocServerless: {}`.
 3. **Environment Requirements**:
@@ -802,3 +804,26 @@ actions:
     - `validate` cannot check the operator's runtime prerequisites: the provider package **MUST** be installed in the Composer environment and any Airflow connection it uses (e.g. `http_conn_id`) **MUST** already exist. Ask the user to confirm these values; do NOT invent connection IDs.
     - `params` is a `Struct` representing Python keyword arguments (supports booleans, numbers, strings, lists, and dicts) passed directly to the operator's constructor—keys inside `params` **MUST** be valid `snake_case` Python identifiers (e.g., `http_conn_id`, `log_response`, `bash_command`).
     - When specified, `executionTimeout` on `airflowTask` **MUST** use `<number><unit>` format (e.g., `"5m"`, `"30s"`).
+11. **Typed Parameters, CEL `runIf`, Task `outputs`, and Child `params`
+    (`v1.3.0+`)**:
+    -   Declare optional runtime parameters under top-level `parameters:` as a
+        map of `<name>: { type: string | number | boolean, default: <val>,
+        description: "<text>" }`. Interpolate values in action fields via CEL
+        expressions: `${parameters['<name>']}`, `${run['id']}`, and
+        `${outputs['<task>'].value['<key>']}` (convert numeric parameters to
+        strings for `sql.params` via `${string(parameters['<name>'])}`).
+    -   Any action supports an optional `runIf: "${...}"` CEL boolean predicate;
+        if false, the task is skipped. On downstream `triggerRule: "all_done"`
+        audit tasks, guard optional upstream outputs with
+        `has(outputs['<task>'].value)`.
+    -   `orchestrationPipeline` actions support typed `params` forwarded to the
+        child pipeline's `parameters`.
+    -   Net-new `parameters:`, `runIf:`, and `${...}` CEL expressions require
+        both `gcloud >= 596.0.0` (`gcloud beta orchestration-pipelines info`
+        shows `1.3.X`) and `orchestration-pipelines >= 1.3.0` in the target
+        Composer environment (keep YAML `modelVersion: "1.0"`; on `1.2.x`, use
+        `{{ variable }}` substitutions and `triggerRule: "one_failed"` instead).
+12. **ML Model Drift Monitoring (`@skill:model-drift-detection`)**:
+    -   Use `@skill:model-drift-detection` (`references/spark_drift_sql.md` and
+        `references/orchestration_pipelines_drift.md`) for Managed Spark and
+        BigQuery drift monitoring and retraining pipeline templates.

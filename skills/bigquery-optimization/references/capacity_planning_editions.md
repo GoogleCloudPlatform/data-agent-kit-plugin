@@ -6,21 +6,21 @@ reservations and commitments.
 
 ## Table of Contents
 
--   [Framing & Guardrails](#framing-guardrails) (Lines 25-44)
+-   [Framing & Guardrails](#framing-guardrails) (Lines 25-45)
 -   [1. Unified Slot Estimator Engine](#1-unified-slot-estimator-engine) (Lines
-    46-64)
+    47-65)
 -   [2. On-Demand to Editions Migration](#2-on-demand-to-editions-migration)
-    (Lines 66-107)
+    (Lines 67-108)
     -   [Slot Estimator Migration Deep Links](#slot-estimator-migration-deep-links)
-        (Lines 72-86)
+        (Lines 73-87)
     -   [Navigation & Workload Profiling](#navigation-workload-profiling) (Lines
-        88-107)
+        89-108)
 -   [3. Existing Edition Capacity Rightsizing](#3-existing-edition-capacity-rightsizing)
-    (Lines 109-154)
+    (Lines 110-155)
     -   [Slot Estimator Rightsizing Deep Links](#slot-estimator-rightsizing-deep-links)
-        (Lines 115-127)
+        (Lines 116-128)
     -   [Edition-Level Rightsizing Decision Playbook](#edition-level-rightsizing-decision-playbook)
-        (Lines 129-154)
+        (Lines 130-155)
 
 ## Framing & Guardrails
 
@@ -35,9 +35,10 @@ When discussing cost or capacity optimizations, adhere to these central rubrics:
     fine-grained precision. Always direct the user to the UI deep links and
     diagnostic queries.
 -   **Direct Deep Links & Parameter Formatting:** Always populate concrete
-    `project_id` and `region` parameters directly into Google Cloud console deep
-    links. In Google Cloud console URLs, use the bare region identifier (e.g.,
-    `region=us`, `region=europe-west1`), omitting any `region-` prefix.
+    `project_id` and `region` parameters directly into deep links to the Google
+    Cloud console. In URLs for the Google Cloud console, use the bare region
+    identifier (e.g., `region=us`, `region=europe-west1`), omitting any
+    `region-` prefix.
 -   **No Autonomous Purchasing:** Guide the user to execute commitment and
     reservation changes manually in the Google Cloud console. Never output
     executable purchase scripts using the Google Cloud CLI or the `bq`
