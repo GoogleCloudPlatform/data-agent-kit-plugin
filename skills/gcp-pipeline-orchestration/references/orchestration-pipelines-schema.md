@@ -1,10 +1,23 @@
 # Pipeline YAML Schema
-Defines the orchestration pipelines schema using Protocol Buffers.
-Source of truth for schema: https://github.com/GoogleCloudPlatform/orchestration-pipelines/blob/main/orchestration_pipelines_models/pipeline_v1_model/protos/orchestration_pipeline.proto
 
-Field names in YAML should generally be camelCase (e.g., use `pipelineId` for the proto field `pipeline_id`).
-However, keys inside `Struct` fields that are passed through to another system (e.g., `config`/`cluster_config`, `environment_config`, `runtime_config`, `workflow_invocation`) should use that system's native snake_case field names, and keys that become Python keyword arguments (`op_kwargs` on `python` actions and `params` on `airflowTask` actions) MUST be valid snake_case Python identifiers. `createAndRunCustomJob.customJob` is the exception: it is the Vertex AI REST body and uses camelCase (see the `run_vertex_custom_job` example and Reminder 7).
+Defines the orchestration pipelines schema using Protocol Buffers. Source of
+truth for schema:
+https://github.com/GoogleCloudPlatform/orchestration-pipelines/blob/main/orchestration_pipelines_models/pipeline_v1_model/protos/orchestration_pipeline.proto
+
+Field names in YAML should generally be camelCase (e.g., use `pipelineId` for
+the proto field `pipeline_id`). However, keys inside `Struct` fields that are
+passed through to another system (e.g., `config`/`cluster_config`,
+`environment_config`, `runtime_config`, `workflow_invocation`) should use that
+system's native snake_case field names, and keys that become Python keyword
+arguments (`op_kwargs` on `python` actions and `params` on `airflowTask`
+actions) MUST be valid snake_case Python identifiers.
+`createAndRunCustomJob.customJob` is the exception: it is the Vertex AI REST
+body and uses camelCase (see the `run_vertex_custom_job` example and Reminder
+7).
+
 ## Syntax
+
+```protobuf
 /////////////////////////
 // Pipeline Models (YAML fields)
 ////////////////////////
@@ -32,6 +45,27 @@ message OrchestrationPipeline {
   // Each tag should match: ^[a-zA-Z0-9_-]{1,32}$
   repeated string tags = 9; // Can be empty.
   Notification notifications = 10;
+  // Parameters that can be passed to the pipeline when triggered at runtime (v1.3.0+).
+  map<string, Parameter> parameters = 11;
+  // Dynamic CEL expression bindings keyed by field path (v1.3.0+).
+  map<string, string> dynamic_bindings = 12;
+}
+
+message Parameter {
+  enum Type {
+    type_undefined = 0;
+    string = 1;
+    number = 2;
+    boolean = 3;
+    array = 4;
+  }
+  Type type = 1 [(pipeline_models.validation.disallow_zero_enum) = true];
+  // Required default value (YAML field name: `default`); supports string, number, bool, or list.
+  google.protobuf.Value default_value = 2 [
+    json_name = "default",
+    (pipeline_models.validation.is_required) = true
+  ];
+  string description = 3;
 }
 
 enum PipelineRunner {
@@ -276,7 +310,7 @@ message PythonAction {
   string execution_timeout = 3 [(pipeline_models.validation.is_iso8601_duration) = true];
   string main_file_path = 4 [(pipeline_models.validation.is_required) = true];
   string python_callable = 5 [(pipeline_models.validation.is_required) = true];
-  google.protobuf.Struct op_kwargs = 6;
+  google.protobuf.Struct op_kwargs = 6 [(pipeline_models.validation.is_parameterizable) = true];
   // Optional. If omitted or requirements are not specified, executes as standard
   // PythonOperator in the Airflow worker host environment.
   // When requirements are specified, executes as PythonVirtualenvOperator in an isolated virtualenv.
@@ -284,6 +318,8 @@ message PythonAction {
   PythonEngine engine = 8 [(pipeline_models.validation.is_required) = true];
   TriggerRule trigger_rule = 9; // Default: all_success.
   RetryPolicy retry_policy = 10;
+  map<string, string> dynamic_bindings = 11;
+  string run_if = 12 [(pipeline_models.validation.is_parameterizable) = true];
 }
 
 message PythonEnvironment {
@@ -332,10 +368,13 @@ message PysparkAction {
   // Parameters passed to the PySpark job.
   map<string, string> params = 11 [
     (pipeline_models.validation.map_key_regex) = "^[a-zA-Z0-9_-]+$",
-    (pipeline_models.validation.map_value_regex) = "^[^';|`&]+$"
+    (pipeline_models.validation.map_value_regex) = "^[^';|`&]+$",
+    (pipeline_models.validation.is_parameterizable) = true
   ];
-  map<string, string> labels = 12;
+  map<string, string> labels = 12 [(pipeline_models.validation.is_parameterizable) = true];
   RetryPolicy retry_policy = 13;
+  map<string, string> dynamic_bindings = 14;
+  string run_if = 15 [(pipeline_models.validation.is_parameterizable) = true];
 }
 
 message PysparkEngine {
@@ -379,10 +418,18 @@ message NotebookAction {
   TriggerRule trigger_rule = 9; // Default: all_success.
   map<string, string> params = 10 [
     (pipeline_models.validation.map_key_regex) = "^[a-zA-Z0-9_-]+$",
-    (pipeline_models.validation.map_value_regex) = "^[^';|`&]+$"
+    (pipeline_models.validation.map_value_regex) = "^[^';|`&]+$",
+    (pipeline_models.validation.is_parameterizable) = true
   ];
-  map<string, string> labels = 11;
+  map<string, string> labels = 11 [(pipeline_models.validation.is_parameterizable) = true];
   RetryPolicy retry_policy = 12;
+  repeated string py_files = 13;
+  map<string, string> dynamic_bindings = 14;
+  string run_if = 15 [(pipeline_models.validation.is_parameterizable) = true];
+  string output_uri_prefix = 16 [
+    (pipeline_models.validation.regex) = "^gs://[^/\\s]+(/.*)?$",
+    (pipeline_models.validation.is_parameterizable) = true
+  ];
 }
 
 message NotebookEngine {
@@ -425,10 +472,13 @@ message SqlAction {
   // Runtime parameters for sql action.
   map<string, string> params = 7 [
     (pipeline_models.validation.map_key_regex) = "^[a-zA-Z0-9_-]+$",
-    (pipeline_models.validation.map_value_regex) = "^[^';|`&]+$"
+    (pipeline_models.validation.map_value_regex) = "^[^';|`&]+$",
+    (pipeline_models.validation.is_parameterizable) = true
   ];
-  map<string, string> labels = 8;
+  map<string, string> labels = 8 [(pipeline_models.validation.is_parameterizable) = true];
   RetryPolicy retry_policy = 9;
+  map<string, string> dynamic_bindings = 10;
+  string run_if = 11 [(pipeline_models.validation.is_parameterizable) = true];
 }
 
 message Query {
@@ -465,11 +515,14 @@ message PipelineAction {
   // Note: 'params' is currently not supported when executing Dataform using Dataform Service.
   map<string, string> params = 6 [
     (pipeline_models.validation.map_key_regex) = "^[a-zA-Z0-9_-]+$",
-    (pipeline_models.validation.map_value_regex) = "^[^';|`&]+$"
+    (pipeline_models.validation.map_value_regex) = "^[^';|`&]+$",
+    (pipeline_models.validation.is_parameterizable) = true
   ];
   // Note: 'labels' is currently not supported when executing DBT or Dataform using Dataform Service.
-  map<string, string> labels = 7;
+  map<string, string> labels = 7 [(pipeline_models.validation.is_parameterizable) = true];
   RetryPolicy retry_policy = 8;
+  map<string, string> dynamic_bindings = 9;
+  string run_if = 10 [(pipeline_models.validation.is_parameterizable) = true];
 }
 
 message PipelineFramework {
@@ -537,6 +590,8 @@ message DataIngestionAction {
   }
   TriggerRule trigger_rule = 5; // Default: all_success.
   RetryPolicy retry_policy = 6;
+  map<string, string> dynamic_bindings = 7;
+  string run_if = 8 [(pipeline_models.validation.is_parameterizable) = true];
 }
 
 message BigQueryDtsSpec {
@@ -580,9 +635,12 @@ message OrchestrationPipelineAction {
     (pipeline_models.validation.max_len) = 64
   ];
   string bundle_id = 5;
-  bool wait_for_completion = 6; // Default: false.
+  bool wait_for_completion = 6 [(pipeline_models.validation.is_parameterizable) = true]; // Default: false.
   TriggerRule trigger_rule = 7; // Default: all_success.
   RetryPolicy retry_policy = 8;
+  google.protobuf.Struct params = 9 [(pipeline_models.validation.is_parameterizable) = true];
+  map<string, string> dynamic_bindings = 10;
+  string run_if = 11 [(pipeline_models.validation.is_parameterizable) = true];
 }
 
 /////////////////////////////////////
@@ -603,8 +661,10 @@ message AIAction {
     AgentPlatform agent_platform = 5;
   }
 
-  map<string, string> labels = 6;
+  map<string, string> labels = 6 [(pipeline_models.validation.is_parameterizable) = true];
   RetryPolicy retry_policy = 7;
+  map<string, string> dynamic_bindings = 8;
+  string run_if = 9 [(pipeline_models.validation.is_parameterizable) = true];
 }
 
 message AgentPlatform {
@@ -669,13 +729,21 @@ message AirflowTaskAction {
   string operator_class = 5 [(pipeline_models.validation.is_required) = true];
   // Keyword arguments passed to the Airflow operator's constructor. The validator only enforces the
   // regex below; keys must additionally be valid snake_case Python identifiers (no hyphens, no leading digit).
-  google.protobuf.Struct params = 6 [(pipeline_models.validation.map_key_regex) = "^[a-zA-Z0-9_-]+$"];
+  google.protobuf.Struct params = 6 [
+    (pipeline_models.validation.map_key_regex) = "^[a-zA-Z0-9_-]+$",
+    (pipeline_models.validation.is_parameterizable) = true
+  ];
   RetryPolicy retry_policy = 7;
+  map<string, string> dynamic_bindings = 8;
+  string run_if = 9 [(pipeline_models.validation.is_parameterizable) = true];
 }
 
+```
+
 ## Orchestration Pipeline YAML File example
+
 ```yaml
-modelVersion: "1.0"  # DSL schema version (always "1.0", even for v1.2.X CLI features). MUST be quoted to avoid float parsing errors.
+modelVersion: "1.0"  # DSL schema version (always "1.0", even for v1.2.X/v1.3.X CLI features). MUST be quoted to avoid float parsing errors.
 pipelineId: sample_orchestration
 description: Orchestrate dbt after pyspark
 runner: airflow
@@ -772,33 +840,126 @@ actions:
 ```
 
 ## Key Schema Reminders:
-1. **Action Key**: Use `- pyspark:`, `- notebook:`, `- sql:`, `- pipeline:`, `- python:`, `- dataIngestion:`, `- orchestrationPipeline:`, `- ai:`, or `- airflowTask:` directly as the key (camelCase, like all other YAML fields). Do NOT use `- type: pyspark`.
-2. **Dataproc Engine**: Under `dataprocOnGce`, you **MUST** specify either `existingCluster` (with `clusterName`) or `ephemeralCluster` (with `clusterName` and `resourceProfile`). For Serverless Dataproc, use `dataprocServerless: {}`.
-3. **Environment Requirements**:
-   - The `environment` field is **optional** on `python` actions. Omit `environment` to run using standard `PythonOperator` when extra dependencies are not required.
-   - When custom dependencies are needed, specifying `requirements` compiles to `PythonVirtualenvOperator`:
-     - For file dependencies: `environment.requirements.path: "requirements.txt"`
-     - For inline dependencies: **MUST** use nested `list` under `inline` (`environment.requirements.inline.list: ["pkg1", "pkg2"]`). Do NOT pass an array directly to `inline`.
-4. **Action Params (`params`)**:
-   - For standard `map<string, string>` action `params` (`pyspark`, `notebook`, `sql`, `pipeline`; `python` actions use `op_kwargs` instead), keys must match regex `^[a-zA-Z0-9_-]+$` (only alphanumeric, underscores, and hyphens) and values must match regex `^[^';|`&]+$` (cannot contain `'`, `;`, `|`, `` ` ``, `&`). (For `airflowTask.params`, which is a `Struct` of Python keyword arguments, see Reminder 10.)
-5. **SQL Action Location & Query Guidelines**:
-   - **BigQuery (`engine.bigquery`)**: Always set `location` to match the dataset's region/multi-region. Specify the target table via `destinationTable` and use pure `SELECT` queries without DDL statements (do NOT use `CREATE TABLE` or `CREATE OR REPLACE TABLE`).
-   - **Dataproc (`engine.dataprocServerless` / `engine.dataprocOnGce`)**: Dataproc engines do not have a `destinationTable` field; include DDL/DML statements (`CREATE TABLE ... AS SELECT ...` or `INSERT OVERWRITE ...`) directly within the SQL query text to persist tables.
-6. **Agent Platform (Vertex AI) Scope**:
-   - **Supported Scope**: `agentPlatform` supports exactly three action types (one key per `ai` action): `modelUpload` (register a trained model in the Model Registry), `batchInference` (run batch predictions), and `createAndRunCustomJob` (create and run a Vertex AI `CustomJob`, e.g. containerized model training). Spark-based training (PySpark/MLlib) is executed in a `pyspark` action.
-7. **Vertex AI Custom Job (`agentPlatform.createAndRunCustomJob`)**:
-   - `customJob` is the Vertex AI `CustomJob` body (`displayName`, `jobSpec.workerPoolSpecs[]` with `machineSpec.machineType`, `replicaCount`, and `containerSpec` or `pythonPackageSpec`), as in the `run_vertex_custom_job` example.
-   - You MUST set `executionTimeout` using `<number><unit>` format (`s`, `m`, `h`, `d`, `w`, e.g. `"2h"` or `"90m"`, NOT `"PT2H"`) under `createAndRunCustomJob`.
-   - You MUST use a Composer environment on Airflow 2.11+ or 3.x (`apache-airflow-providers-google>=22.5.0`).
-8. **Vertex AI Batch Prediction Serving Signature & Output Schema**:
-   - **Model Export**: When training custom TensorFlow/Keras models for Vertex AI batch prediction (`agentPlatform.batchInference`) with BigQuery sources, the model MUST be saved with an explicit serving signature accepting `instances` (e.g. `tf.TensorSpec(..., name="instances")`) and returning a dictionary (e.g. `{"prediction": ...}`) to match Vertex AI's batch payload format.
-   - **Downstream Querying (dbt / SQL)**: For regression/scalar predictions, Vertex AI writes the output column as a scalar (not an array). Access it directly using `SAFE_CAST(prediction AS FLOAT64)` rather than array indexing `prediction[OFFSET(0)]`.
-9. **Retry Policies (`retryPolicy`)**:
-   - Configure optional pipeline-wide default retry behavior under `defaults.retryPolicy` and/or per-action overrides under `<action>.retryPolicy`. You **MUST NOT** use the deprecated `defaults.executionConfig`.
-   - When specified, `retryPolicy` **MUST** include `maxRetries` (integer >= 0; `0` disables retries and needs no strategy). Optionally add exactly one strategy: `fixedDelay` (with required `retryDelay`) or `exponentialBackoff` (with required `initialDelay`, and optional `maxDelay`, `multiplier`, `randomizeJitter`).
-   - Duration strings (`retryDelay`, `initialDelay`, `maxDelay`) **MUST** use `<number><unit>` format (`s`, `m`, `h`, `d`, `w`, e.g. `"10s"`, `"30s"`, `"5m"`, NOT ISO-8601 `"PT30S"`).
+
+1.  **Action Key**: Use `- pyspark:`, `- notebook:`, `- sql:`, `- pipeline:`,
+    `- python:`, `- dataIngestion:`, `- orchestrationPipeline:`, `- ai:`, or
+    `- airflowTask:` directly as the key (camelCase, like all other YAML
+    fields). Do NOT use `- type: pyspark`.
+2.  **Dataproc Engine**: Under `dataprocOnGce`, you **MUST** specify either
+    `existingCluster` (with `clusterName`) or `ephemeralCluster` (with
+    `clusterName` and `resourceProfile`). For Serverless Dataproc, use
+    `dataprocServerless: {}`.
+3.  **Environment Requirements**:
+    -   The `environment` field is **optional** on `python` actions. Omit
+        `environment` to run using standard `PythonOperator` when extra
+        dependencies are not required.
+    -   When custom dependencies are needed, specifying `requirements` compiles
+        to `PythonVirtualenvOperator`:
+        -   For file dependencies:
+            `environment.requirements.path: "requirements.txt"`
+        -   For inline dependencies: **MUST** use nested `list` under `inline`
+            (`environment.requirements.inline.list: ["pkg1", "pkg2"]`). Do NOT
+            pass an array directly to `inline`.
+4.  **Action Params (`params`)**:
+    -   For standard `map<string, string>` action `params` (`pyspark`,
+        `notebook`, `sql`, `pipeline`; `python` actions use `op_kwargs`
+        instead), keys must match regex `^[a-zA-Z0-9_-]+$` (only alphanumeric,
+        underscores, and hyphens) and literal values must match regex
+        ``^[^';|`&]+$`` (cannot contain `'`, `;`, `|`, `` ` ``, `&`). In
+        `v1.3.0+`, `${...}` CEL expressions on `is_parameterizable` fields (such
+        as `${parameters['<name>']}`) are exempt from the literal
+        `map_value_regex` check. (For `airflowTask.params`, which is a `Struct`
+        of Python keyword arguments, see Reminder 10.)
+5.  **SQL Action Location & Query Guidelines**:
+    -   **BigQuery (`engine.bigquery`)**: Always set `location` to match the
+        dataset's region/multi-region. Specify the target table via
+        `destinationTable` and use pure `SELECT` queries without DDL statements
+        (do NOT use `CREATE TABLE` or `CREATE OR REPLACE TABLE`).
+    -   **Dataproc (`engine.dataprocServerless` / `engine.dataprocOnGce`)**:
+        Dataproc engines do not have a `destinationTable` field; include DDL/DML
+        statements (`CREATE TABLE ... AS SELECT ...` or `INSERT OVERWRITE ...`)
+        directly within the SQL query text to persist tables.
+6.  **Agent Platform (Vertex AI) Scope**:
+    -   **Supported Scope**: `agentPlatform` supports exactly three action types
+        (one key per `ai` action): `modelUpload` (register a trained model in
+        the Model Registry), `batchInference` (run batch predictions), and
+        `createAndRunCustomJob` (create and run a Vertex AI `CustomJob`, e.g.
+        containerized model training). Spark-based training (PySpark/MLlib) is
+        executed in a `pyspark` action.
+7.  **Vertex AI Custom Job (`agentPlatform.createAndRunCustomJob`)**:
+    -   `customJob` is the Vertex AI `CustomJob` body (`displayName`,
+        `jobSpec.workerPoolSpecs[]` with `machineSpec.machineType`,
+        `replicaCount`, and `containerSpec` or `pythonPackageSpec`), as in the
+        `run_vertex_custom_job` example.
+    -   You MUST set `executionTimeout` using `<number><unit>` format (`s`, `m`,
+        `h`, `d`, `w`, e.g. `"2h"` or `"90m"`, NOT `"PT2H"`) under
+        `createAndRunCustomJob`.
+    -   You MUST use a Composer environment on Airflow 2.11+ or 3.x
+        (`apache-airflow-providers-google>=22.5.0`).
+8.  **Vertex AI Batch Prediction Serving Signature & Output Schema**:
+    -   **Model Export**: When training custom TensorFlow/Keras models for
+        Vertex AI batch prediction (`agentPlatform.batchInference`) with
+        BigQuery sources, the model MUST be saved with an explicit serving
+        signature accepting `instances` (e.g.
+        `tf.TensorSpec(..., name="instances")`) and returning a dictionary (e.g.
+        `{"prediction": ...}`) to match Vertex AI's batch payload format.
+    -   **Downstream Querying (dbt / SQL)**: For regression/scalar predictions,
+        Vertex AI writes the output column as a scalar (not an array). Access it
+        directly using `SAFE_CAST(prediction AS FLOAT64)` rather than array
+        indexing `prediction[OFFSET(0)]`.
+9.  **Retry Policies (`retryPolicy`)**:
+    -   Configure optional pipeline-wide default retry behavior under
+        `defaults.retryPolicy` and/or per-action overrides under
+        `<action>.retryPolicy`. You **MUST NOT** use the deprecated
+        `defaults.executionConfig`.
+    -   When specified, `retryPolicy` **MUST** include `maxRetries` (integer >=
+        0; `0` disables retries and needs no strategy). Optionally add exactly
+        one strategy: `fixedDelay` (with required `retryDelay`) or
+        `exponentialBackoff` (with required `initialDelay`, and optional
+        `maxDelay`, `multiplier`, `randomizeJitter`).
+    -   Duration strings (`retryDelay`, `initialDelay`, `maxDelay`) **MUST** use
+        `<number><unit>` format (`s`, `m`, `h`, `d`, `w`, e.g. `"10s"`, `"30s"`,
+        `"5m"`, NOT ISO-8601 `"PT30S"`).
 10. **Airflow Task Action (`airflowTask`)**:
-    - Prefer the built-in actions (`sql`, `python`, `pyspark`, `notebook`, `pipeline`, `dataIngestion`, `ai`, `orchestrationPipeline`). Use `- airflowTask:` only when no native action covers the operator; it runs an arbitrary Apache Airflow operator given its fully qualified Python class path in `operatorClass` (e.g., `"airflow.providers.http.operators.http.HttpOperator"`).
-    - `validate` cannot check the operator's runtime prerequisites: the provider package **MUST** be installed in the Composer environment and any Airflow connection it uses (e.g. `http_conn_id`) **MUST** already exist. Ask the user to confirm these values; do NOT invent connection IDs.
-    - `params` is a `Struct` representing Python keyword arguments (supports booleans, numbers, strings, lists, and dicts) passed directly to the operator's constructor—keys inside `params` **MUST** be valid `snake_case` Python identifiers (e.g., `http_conn_id`, `log_response`, `bash_command`).
-    - When specified, `executionTimeout` on `airflowTask` **MUST** use `<number><unit>` format (e.g., `"5m"`, `"30s"`).
+    -   Prefer the built-in actions (`sql`, `python`, `pyspark`, `notebook`,
+        `pipeline`, `dataIngestion`, `ai`, `orchestrationPipeline`). Use
+        `- airflowTask:` only when no native action covers the operator; it runs
+        an arbitrary Apache Airflow operator given its fully qualified Python
+        class path in `operatorClass` (e.g.,
+        `"airflow.providers.http.operators.http.HttpOperator"`).
+    -   `validate` cannot check the operator's runtime prerequisites: the
+        provider package **MUST** be installed in the Composer environment and
+        any Airflow connection it uses (e.g. `http_conn_id`) **MUST** already
+        exist. Ask the user to confirm these values; do NOT invent connection
+        IDs.
+    -   `params` is a `Struct` representing Python keyword arguments (supports
+        booleans, numbers, strings, lists, and dicts) passed directly to the
+        operator's constructor—keys inside `params` **MUST** be valid
+        `snake_case` Python identifiers (e.g., `http_conn_id`, `log_response`,
+        `bash_command`).
+    -   When specified, `executionTimeout` on `airflowTask` **MUST** use
+        `<number><unit>` format (e.g., `"5m"`, `"30s"`).
+11. **Typed Parameters, CEL `runIf`, Task `outputs`, and Child `params`
+    (`v1.3.0+`)**:
+    -   Declare optional runtime parameters under top-level `parameters:` as a
+        map of `<name>: { type: string | number | boolean | array, default:
+        <val>, description: "<text>" }` (`type` and `default` are required;
+        `description` is optional). Interpolate values in `is_parameterizable`
+        action fields via CEL expressions: `${parameters['<name>']}`,
+        `${run['id']}`, `${run['trigger_time']}`, `${run['trigger_date']}`, and
+        `${outputs['<task>'].value['<key>']}` (convert numeric parameters to
+        strings for `sql.params` via `${string(parameters['<name>'])}`).
+    -   Any action supports an optional `runIf: "${...}"` CEL boolean predicate;
+        if false, the task is skipped. On downstream `triggerRule: "all_done"`
+        audit tasks, guard optional upstream outputs with
+        `has(outputs['<task>'].value)`.
+    -   `orchestrationPipeline` actions support typed `params` (`Struct`)
+        forwarded to the child pipeline's `parameters`.
+    -   Net-new `parameters:`, `runIf:`, and `${...}` CEL expressions require
+        both `gcloud >= 596.0.0` (`gcloud beta orchestration-pipelines info`
+        shows `1.3.X`) and `orchestration-pipelines >= 1.3.0` in the target
+        Composer environment (keep YAML `modelVersion: "1.0"`; on `1.2.x`, use
+        `{{ variable }}` substitutions and `triggerRule: "one_failed"` instead).
+12. **ML Model Drift Monitoring (`@skill:model-drift-detection`)**:
+    -   Use `@skill:model-drift-detection` for Managed Spark and BigQuery drift
+        monitoring and retraining pipeline templates.

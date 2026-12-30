@@ -22,9 +22,9 @@ Use BI Engine and Materialized Views together or independently depending on the
 bottleneck:
 
 <!-- mdformat off -->
-| Dimension | BigQuery BI Engine | Materialized Views (`CREATE MATERIALIZED VIEW`) | Combined (BI Engine + Materialized View) |
+| Dimension | BI Engine | Materialized Views (`CREATE MATERIALIZED VIEW`) | Combined (BI Engine + Materialized View) |
 | :--- | :--- | :--- | :--- |
-| **Primary Goal** | Accelerate BI dashboard queries from tools such as Looker, Data Studio (formerly known as Looker Studio), or Tableau. | Precompute and store aggregated results (such as `SUM` and `COUNT`) for queries that repeatedly aggregate large base tables. | Accelerate dashboards over a materialized view that pre-joins or pre-aggregates the data, so the same joins are not performed for each query. |
+| **Primary Goal** | Accelerate BI dashboard queries from tools such as Looker, Data Studio (formerly Looker Studio), or Tableau. | Precompute and store aggregated results (such as `SUM` and `COUNT`) for queries that repeatedly aggregate large base tables. | Accelerate dashboards over a materialized view that pre-joins or pre-aggregates the data, so the same joins are not performed for each query. |
 | **Mechanism** | In-memory analysis service that caches only the queried parts of columns and partitions. | BigQuery automatically adds incremental base-table changes to the view; smart tuning can reroute eligible base-table queries to it. | The materialized view joins and flattens (or pre-aggregates) the data, and BI Engine accelerates queries to the view. |
 <!-- mdformat on -->
 
